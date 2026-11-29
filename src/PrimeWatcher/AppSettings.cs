@@ -17,17 +17,11 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     public bool TaskbarShowValues { get; init; } = true;
     public DeviceKind[] TaskbarHiddenKinds { get; init; } = [];
     public string[] TaskbarHiddenDevices { get; init; } = [];
-    public bool ShowWidget { get; init; }
-    public bool WidgetOnlyWhenLow { get; init; }
-    public bool WidgetClickThrough { get; init; }
-    public bool WidgetUseTaskbarSelection { get; init; } = true;
-    public string[] WidgetDevices { get; init; } = [];
-    public int WidgetLowCharge { get; init; } = 15;
-    public WidgetPosition? WidgetLocation { get; init; }
+    public int TaskbarLowCharge { get; init; } = 15;
+    public IndicatorPosition? TaskbarPosition { get; init; }
 
-    public bool IsTaskbarKindEnabled(DeviceKind kind) => !TaskbarHiddenKinds.Contains(kind);
+    public bool IsTaskbarKindEnabled(DeviceKind kind) => kind != DeviceKind.Other && !TaskbarHiddenKinds.Contains(kind);
     public bool IsTaskbarDeviceEnabled(string id) => !TaskbarHiddenDevices.Contains(id, StringComparer.OrdinalIgnoreCase);
-    public bool IsWidgetDeviceEnabled(string id) => WidgetDevices.Contains(id, StringComparer.OrdinalIgnoreCase);
 
     public IEnumerable<DeviceState> GetTaskbarDevices(IEnumerable<DeviceState> devices)
     {
@@ -45,7 +39,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
 
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "PrimeWatcher";
-    private static readonly string DirectoryPath =
+    internal static readonly string DirectoryPath =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrimeWatcherSettings");
     private static readonly string SettingsFile = Path.Combine(DirectoryPath, "settings.json");
 
@@ -58,8 +52,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
                 {
                     TaskbarHiddenKinds = saved.TaskbarHiddenKinds ?? [],
                     TaskbarHiddenDevices = saved.TaskbarHiddenDevices ?? [],
-                    WidgetDevices = saved.WidgetDevices ?? [],
-                    WidgetLowCharge = Math.Clamp(saved.WidgetLowCharge, 5, 40)
+                    TaskbarLowCharge = Math.Clamp(saved.TaskbarLowCharge, 0, 100)
                 };
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
@@ -92,4 +85,4 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     }
 }
 
-internal sealed record WidgetPosition(int X, int Y);
+internal sealed record IndicatorPosition(int X, int Y);

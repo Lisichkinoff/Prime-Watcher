@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -44,16 +43,21 @@ internal sealed class DeviceMonitor : IDisposable
                 }
                 catch (Exception ex) when (!lifetime.IsCancellationRequested)
                 {
-                    Trace.WriteLine(ex);
+                    AppLog.Write("Опрос устройств", ex);
                 }
 
                 await refresh.WaitAsync(TimeSpan.FromSeconds(15), lifetime.Token);
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppLog.Write("Мониторинг устройств", ex);
+        }
         finally
         {
-            devices.Dispose();
+            try { devices.Dispose(); }
+            catch (Exception ex) { AppLog.Write("Остановка мониторинга устройств", ex); }
         }
     }
 

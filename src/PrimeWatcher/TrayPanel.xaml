@@ -166,13 +166,11 @@
                 </Button>
             </Grid>
             <Border DockPanel.Dock="Top" Background="#252632" CornerRadius="13" Padding="3" Margin="0,0,0,12">
-                <UniformGrid Columns="3">
+                <UniformGrid Columns="2">
                     <Button x:Name="DevicesTab" Style="{StaticResource TabButton}" Content="Устройства"
                             Tag="Selected" Click="ShowDevices" />
                     <Button x:Name="SettingsTab" Style="{StaticResource TabButton}" Content="Настройки"
                             Click="ShowSettings" />
-                    <Button x:Name="WidgetTab" Style="{StaticResource TabButton}" Content="Виджет"
-                            Click="ShowWidgetSettings" />
                 </UniformGrid>
             </Border>
             <Border x:Name="Guide" DockPanel.Dock="Top" Style="{StaticResource Card}"
@@ -240,10 +238,19 @@
                         </Border>
                         <Border Style="{StaticResource Card}" Margin="0,0,0,8">
                             <StackPanel>
-                                <TextBlock Text="Панель задач Windows" Style="{StaticResource SectionHeading}" />
-                                <CheckBox x:Name="ShowTaskbarIndicators" Content="Показывать индикаторы рядом с часами"
+                                <TextBlock Text="Индикаторы заряда" Style="{StaticResource SectionHeading}" />
+                                <CheckBox x:Name="ShowTaskbarIndicators" Content="Показывать индикаторы заряда"
                                           Click="TaskbarIndicatorsChanged" />
                                 <StackPanel IsEnabled="{Binding IsChecked, ElementName=ShowTaskbarIndicators}">
+                                    <WrapPanel Margin="0,5,0,7">
+                                        <Button x:Name="MoveIndicatorPosition" Content="Переместить полосу" Margin="0,0,8,0"
+                                                Click="MoveIndicatorPositionClicked" />
+                                        <Button x:Name="ResetIndicatorPosition" Content="Вернуть к часам"
+                                                Click="ResetIndicatorPositionClicked" />
+                                    </WrapPanel>
+                                    <TextBlock x:Name="IndicatorMoveHint" Visibility="Collapsed"
+                                               Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
+                                               AutomationProperties.LiveSetting="Polite" Margin="0,0,0,7" />
                                     <CheckBox x:Name="TaskbarShowOverFullscreen" Content="Показывать поверх полноэкранных приложений"
                                               Click="TaskbarOptionsChanged" />
                                     <CheckBox x:Name="TaskbarShowValues" Content="Показывать значения заряда рядом со значками"
@@ -259,8 +266,13 @@
                                         <CheckBox x:Name="MouseOption" Tag="Mouse" Content="Мыши" Click="TaskbarKindChanged" />
                                         <CheckBox x:Name="KeyboardOption" Tag="Keyboard" Content="Клавиатуры" Click="TaskbarKindChanged" />
                                         <CheckBox x:Name="GamepadOption" Tag="Gamepad" Content="Геймпады" Click="TaskbarKindChanged" />
-                                        <CheckBox x:Name="OtherDeviceOption" Tag="Other" Content="Другие устройства" Click="TaskbarKindChanged" />
                                     </UniformGrid>
+                                    <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,9,0,4">
+                                        <Run Text="Порог низкого заряда " /><Run Text="{Binding Value, ElementName=TaskbarLowCharge, Mode=OneWay, StringFormat={}{0:0}%}" />
+                                    </TextBlock>
+                                    <Slider x:Name="TaskbarLowCharge" Minimum="0" Maximum="100" TickFrequency="1"
+                                            LargeChange="5" IsSnapToTickEnabled="True" AutomationProperties.Name="Порог низкого заряда"
+                                            ValueChanged="TaskbarLowChargeChanged" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -268,7 +280,7 @@
                                 IsEnabled="{Binding IsChecked, ElementName=ShowTaskbarIndicators}" Visibility="Collapsed"
                                 Margin="0,0,0,8">
                             <StackPanel>
-                                <TextBlock Text="Устройства на панели задач" Style="{StaticResource SectionHeading}" />
+                                <TextBlock Text="Устройства на полосе заряда" Style="{StaticResource SectionHeading}" />
                                 <TextBlock Text="Выберите устройства среди включённых типов."
                                            Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,5" TextWrapping="Wrap" />
                                 <ItemsControl x:Name="DeviceOptions">
@@ -302,64 +314,6 @@
                                     <Button x:Name="Restart" Content="Перезапустить сейчас" HorizontalAlignment="Left"
                                             Click="RestartClicked" Visibility="Collapsed" />
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-                <ScrollViewer x:Name="WidgetView" Visibility="Collapsed"
-                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <Border Style="{StaticResource Card}" Margin="0,0,0,8">
-                            <StackPanel>
-                                <TextBlock Text="Плавающий виджет" Style="{StaticResource SectionHeading}" />
-                                <CheckBox x:Name="WidgetEnabled" Content="Показывать поверх всех окон" Click="WidgetOptionsChanged" />
-                                <StackPanel IsEnabled="{Binding IsChecked, ElementName=WidgetEnabled}">
-                                    <CheckBox x:Name="WidgetOnlyWhenLow" Content="Показывать только при низком заряде"
-                                              Click="WidgetOptionsChanged" />
-                                    <TextBlock x:Name="WidgetAlertHint" Foreground="{StaticResource Muted}" FontSize="12"
-                                               TextWrapping="Wrap" Margin="0,0,0,7" />
-                                    <CheckBox x:Name="WidgetClickThrough" Content="Пропускать клики мыши"
-                                              Click="WidgetOptionsChanged" />
-                                    <TextBlock Text="Чтобы переместить виджет, отключите пропуск кликов и перетащите его за заголовок."
-                                               Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
-                                    <CheckBox x:Name="WidgetUseTaskbarSelection" Content="Использовать выбор устройств панели задач"
-                                              Click="WidgetOptionsChanged">
-                                        <CheckBox.Style>
-                                            <Style TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsChecked, ElementName=WidgetOnlyWhenLow}" Value="True">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </CheckBox.Style>
-                                    </CheckBox>
-                                    <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,9,0,4">
-                                        <Run Text="Низкий заряд · " /><Run Text="{Binding Value, ElementName=WidgetLowCharge, Mode=OneWay, StringFormat={}{0:0}%}" />
-                                    </TextBlock>
-                                    <Slider x:Name="WidgetLowCharge" Minimum="5" Maximum="40" TickFrequency="5"
-                                            IsSnapToTickEnabled="True" AutomationProperties.Name="Порог низкого заряда"
-                                            ValueChanged="WidgetLowChargeChanged" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="WidgetDevicesCard" Style="{StaticResource Card}" Visibility="Collapsed">
-                            <StackPanel IsEnabled="{Binding IsChecked, ElementName=WidgetEnabled}">
-                                <TextBlock Text="Устройства в виджете" Style="{StaticResource SectionHeading}" />
-                                <ItemsControl x:Name="WidgetDeviceOptions">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <CheckBox Tag="{Binding Id}" IsChecked="{Binding WidgetEnabled, Mode=OneWay}"
-                                                      Click="WidgetDeviceChanged" AutomationProperties.Name="{Binding Name}">
-                                                <StackPanel Margin="0,3">
-                                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{Binding Transport}" FontSize="11"
-                                                               Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
-                                                </StackPanel>
-                                            </CheckBox>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
                             </StackPanel>
                         </Border>
                     </StackPanel>

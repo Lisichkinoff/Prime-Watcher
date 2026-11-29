@@ -15,12 +15,15 @@ using Rectangle = System.Drawing.Rectangle;
 
 namespace PrimeWatcher;
 
-internal enum PanelView { Devices, Settings, Widget }
+internal enum PanelView { Devices, Settings }
 
 internal partial class TrayPanel : Window
 {
     public event Action<string>? PinRequested;
     public event Action<Func<AppSettings, AppSettings>>? SettingsChanged;
+    public event Action? MoveIndicatorsRequested;
+    public event Action? MoveIndicatorsCancelled;
+    public event Action? ResetIndicatorPositionRequested;
     public event Action? GuideDismissed;
     public event Action? UpdateCheckRequested;
     public event Action? RestartRequested;
@@ -46,36 +49,26 @@ internal partial class TrayPanel : Window
 
     public void Render(IReadOnlyList<DeviceState> devices, AppSettings settings, bool scanned)
     {
-        var rows = devices.Select(device => new Row(device.Device.Id, device.Device.Name, device.Charge,
+        var rows = devices.Where(device => device.HasCurrentReading && device.Device.Kind != DeviceKind.Other)
+            .Select(device => new Row(device.Device.Id, device.Device.Name, device.Charge,
             device.Detail, device.Device.Kind,
             string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase))).ToArray();
         if (Devices.ItemsSource is not Row[] current || !current.SequenceEqual(rows))
             Devices.ItemsSource = rows;
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Empty.Text = scanned ? "Подключённые устройства не найдены." : "Поиск подключённых устройств…";
+        Empty.Text = scanned ? "Нет подключённых устройств с доступным зарядом." : "Поиск подключённых устройств…";
 
-        var options = devices.Where(state => state.Device.CanAppearOnTaskbar
-                || !settings.IsTaskbarDeviceEnabled(state.Device.Id) || settings.IsWidgetDeviceEnabled(state.Device.Id))
+        var options = devices.Where(state => state.Device.Kind != DeviceKind.Other
+                && (state.Connected && state.Device.CanAppearOnTaskbar || state.KeepLastChargeVisible))
             .Select(state => (state.Device.Id, state.Device.Name, state.Device.Transport)).ToArray();
         if (!options.SequenceEqual(deviceOptions.Select(option => option.Device)))
         {
             deviceOptions = options.Select(option => new DeviceOption(option)).ToArray();
             DeviceOptions.ItemsSource = deviceOptions;
-            WidgetDeviceOptions.ItemsSource = deviceOptions;
             DeviceOptionsCard.Visibility = deviceOptions.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         foreach (var option in deviceOptions)
-        {
             option.Enabled = settings.IsTaskbarDeviceEnabled(option.Id);
-            option.WidgetEnabled = settings.IsWidgetDeviceEnabled(option.Id);
-        }
-        WidgetDevicesCard.Visibility = !settings.WidgetOnlyWhenLow && !settings.WidgetUseTaskbarSelection && deviceOptions.Length > 0
-            ? Visibility.Visible : Visibility.Collapsed;
-        string? pinned = devices.FirstOrDefault(device => string.Equals(device.Device.Id, settings.PinnedDevice,
-            StringComparison.OrdinalIgnoreCase))?.Device.Name;
-        WidgetAlertHint.Text = pinned is not null ? $"Предупреждение о заряде · {pinned}"
-            : settings.PinnedDevice is not null ? "Ожидание закреплённого устройства."
-            : "Для предупреждений закрепите устройство во вкладке «Устройства».";
     }
 
     public void SetOptions(AppSettings settings)
@@ -91,16 +84,25 @@ internal partial class TrayPanel : Window
         MouseOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Mouse);
         KeyboardOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Keyboard);
         GamepadOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Gamepad);
-        OtherDeviceOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Other);
-        WidgetEnabled.IsChecked = settings.ShowWidget;
-        WidgetOnlyWhenLow.IsChecked = settings.WidgetOnlyWhenLow;
-        WidgetClickThrough.IsChecked = settings.WidgetClickThrough;
-        WidgetUseTaskbarSelection.IsChecked = settings.WidgetUseTaskbarSelection;
-        WidgetLowCharge.Value = settings.WidgetLowCharge;
+        TaskbarLowCharge.Value = settings.TaskbarLowCharge;
+        ResetIndicatorPosition.IsEnabled = settings.TaskbarPosition is not null;
         settingOptions = false;
     }
 
     public void ShowGuide() => Guide.Visibility = Visibility.Visible;
+
+    public void SetIndicatorMoveMode(bool active)
+    {
+        MoveIndicatorPosition.Content = active ? "Отменить перемещение" : "Переместить полосу";
+        IndicatorMoveHint.Text = active ? "Перетащите полосу в нужное место." : "";
+        IndicatorMoveHint.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void ShowIndicatorMoveUnavailable()
+    {
+        IndicatorMoveHint.Text = "Полоса заряда сейчас скрыта.";
+        IndicatorMoveHint.Visibility = Visibility.Visible;
+    }
 
     public void SetUpdateVersion(string version, bool enabled)
     {
@@ -188,17 +190,16 @@ internal partial class TrayPanel : Window
 
     private void SelectView(PanelView view)
     {
+        if (view == PanelView.Devices)
+            MoveIndicatorsCancelled?.Invoke();
         SettingsView.Visibility = view == PanelView.Settings ? Visibility.Visible : Visibility.Collapsed;
         DeviceView.Visibility = view == PanelView.Devices ? Visibility.Visible : Visibility.Collapsed;
-        WidgetView.Visibility = view == PanelView.Widget ? Visibility.Visible : Visibility.Collapsed;
         SettingsTab.Tag = view == PanelView.Settings ? "Selected" : null;
         DevicesTab.Tag = view == PanelView.Devices ? "Selected" : null;
-        WidgetTab.Tag = view == PanelView.Widget ? "Selected" : null;
     }
 
     private void ShowDevices(object sender, RoutedEventArgs args) => SelectView(PanelView.Devices);
     private void ShowSettings(object sender, RoutedEventArgs args) => SelectView(PanelView.Settings);
-    private void ShowWidgetSettings(object sender, RoutedEventArgs args) => SelectView(PanelView.Widget);
     private void ClosePanel(object sender, RoutedEventArgs args) => Hide();
     private void PinDevice(object sender, RoutedEventArgs args) => PinRequested?.Invoke((string)((Button)sender).Tag);
     private void AutoStartChanged(object sender, RoutedEventArgs args) =>
@@ -238,31 +239,14 @@ internal partial class TrayPanel : Window
         option.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
     }
 
-    private void WidgetOptionsChanged(object sender, RoutedEventArgs args) => SettingsChanged?.Invoke(settings => settings with
-    {
-        ShowWidget = WidgetEnabled.IsChecked == true,
-        WidgetOnlyWhenLow = WidgetOnlyWhenLow.IsChecked == true,
-        WidgetClickThrough = WidgetClickThrough.IsChecked == true,
-        WidgetUseTaskbarSelection = WidgetUseTaskbarSelection.IsChecked == true
-    });
-
-    private void WidgetLowChargeChanged(object sender, RoutedPropertyChangedEventArgs<double> args)
+    private void TaskbarLowChargeChanged(object sender, RoutedPropertyChangedEventArgs<double> args)
     {
         if (!settingOptions)
-            SettingsChanged?.Invoke(settings => settings with { WidgetLowCharge = (int)args.NewValue });
+            SettingsChanged?.Invoke(settings => settings with { TaskbarLowCharge = (int)args.NewValue });
     }
 
-    private void WidgetDeviceChanged(object sender, RoutedEventArgs args)
-    {
-        var option = (CheckBox)sender;
-        string id = (string)option.Tag;
-        SettingsChanged?.Invoke(settings => settings with
-        {
-            WidgetDevices = option.IsChecked == true ? [..settings.WidgetDevices, id]
-                : settings.WidgetDevices.Where(selected => !string.Equals(selected, id, StringComparison.OrdinalIgnoreCase)).ToArray()
-        });
-        option.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
-    }
+    private void MoveIndicatorPositionClicked(object sender, RoutedEventArgs args) => MoveIndicatorsRequested?.Invoke();
+    private void ResetIndicatorPositionClicked(object sender, RoutedEventArgs args) => ResetIndicatorPositionRequested?.Invoke();
 
     private void RestartClicked(object sender, RoutedEventArgs args) => RestartRequested?.Invoke();
     private void CheckForUpdatesClicked(object sender, RoutedEventArgs args) => UpdateCheckRequested?.Invoke();
@@ -283,7 +267,6 @@ internal partial class TrayPanel : Window
     private sealed class DeviceOption((string Id, string Name, string Transport) device) : INotifyPropertyChanged
     {
         private bool enabled = true;
-        private bool widgetEnabled;
         public (string Id, string Name, string Transport) Device { get; } = device;
         public string Id => Device.Id;
         public string Name => Device.Name;
@@ -293,21 +276,13 @@ internal partial class TrayPanel : Window
         public bool Enabled
         {
             get => enabled;
-            set => SetEnabled(ref enabled, value, nameof(Enabled));
-        }
-
-        public bool WidgetEnabled
-        {
-            get => widgetEnabled;
-            set => SetEnabled(ref widgetEnabled, value, nameof(WidgetEnabled));
-        }
-
-        private void SetEnabled(ref bool field, bool value, string property)
-        {
-            if (field == value)
-                return;
-            field = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+            set
+            {
+                if (enabled == value)
+                    return;
+                enabled = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Enabled)));
+            }
         }
     }
 

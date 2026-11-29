@@ -15,6 +15,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+        {
+            if (eventArgs.ExceptionObject is Exception exception)
+                AppLog.Write("Необработанное исключение", exception);
+        };
+
         VelopackApp.Build()
             .SetAutoApplyOnStartup(true)
             .OnBeforeUninstallFastCallback(_ => AppSettings.RegisterAutoStart(false))
@@ -29,7 +35,6 @@ internal static class Program
 
         try
         {
-            System.Windows.Forms.Application.SetHighDpiMode(System.Windows.Forms.HighDpiMode.PerMonitorV2);
             var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             using var tray = new TrayApplication(application);
             tray.Start();

@@ -24,7 +24,10 @@ internal static class TrayIcon
         return (state.IsLastReading ? $"last:{key}" : key, reading?.Percent, reading?.Level, false);
     }
 
-    public static Icon Create(int? percent, BatteryLevel? level, bool offline, bool lastReading = false)
+    public static bool IsLowCharge(int? percent, BatteryLevel? level, int threshold) =>
+        percent is int charge ? charge <= threshold : level is BatteryLevel.Empty or BatteryLevel.Low;
+
+    public static Icon Create(int? percent, BatteryLevel? level, bool offline, bool lastReading, bool lowCharge)
     {
         using var bitmap = new Bitmap(32, 32);
         using var graphics = Graphics.FromImage(bitmap);
@@ -32,7 +35,7 @@ internal static class TrayIcon
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         Color tile = Color.FromArgb(0x36, 0x18, 0x4A);
         Color battery = offline || lastReading ? Color.FromArgb(0xB6, 0xAF, 0xC7)
-            : percent <= 15 || level is BatteryLevel.Empty or BatteryLevel.Low ? Color.FromArgb(0xFF, 0xAD, 0xBD)
+            : lowCharge ? Color.FromArgb(0xFF, 0xAD, 0xBD)
             : Color.FromArgb(0xD1, 0xBF, 0xFF);
         using var background = new SolidBrush(tile);
         using var foreground = new SolidBrush(battery);

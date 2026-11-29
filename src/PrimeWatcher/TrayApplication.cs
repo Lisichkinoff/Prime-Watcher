@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -19,7 +21,6 @@ internal sealed class TrayApplication : IDisposable
     private const string RepositoryUrl = "https://github.com/Lisichkinoff/Prime-Watcher";
     private readonly Application application;
     private readonly TrayPanel panel = new();
-    private readonly BatteryWidget widget = new();
     private readonly TaskbarIndicators taskbar;
     private readonly DeviceMonitor monitor = new();
     private readonly UpdateManager updates = new(new GithubSource(RepositoryUrl, null, false));
@@ -27,7 +28,6 @@ internal sealed class TrayApplication : IDisposable
     private readonly Forms.NotifyIcon tray = new();
     private readonly Forms.ContextMenuStrip menu = new();
     private readonly Forms.ToolStripMenuItem restart;
-    private readonly Forms.ToolStripMenuItem toggleWidget;
     private AppSettings settings = AppSettings.Load();
     private Icon? icon;
     private string? iconKey;
@@ -39,12 +39,9 @@ internal sealed class TrayApplication : IDisposable
     public TrayApplication(Application application)
     {
         this.application = application;
-        taskbar = new TaskbarIndicators(() => OpenPanel());
+        taskbar = new TaskbarIndicators();
         menu.Items.Add("Открыть Prime Watcher", null, (_, _) => OpenPanel());
         menu.Items.Add("Настройки", null, (_, _) => OpenPanel(PanelView.Settings));
-        toggleWidget = new Forms.ToolStripMenuItem("Виджет поверх окон", null,
-            (_, _) => ChangeSettings(settings with { ShowWidget = !settings.ShowWidget }));
-        menu.Items.Add(toggleWidget);
         menu.Items.Add("Проверить обновления", null, (_, _) =>
         {
             OpenPanel(PanelView.Settings);
@@ -71,12 +68,34 @@ internal sealed class TrayApplication : IDisposable
             PinnedDevice = string.Equals(id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase) ? null : id
         });
         panel.SettingsChanged += change => ChangeSettings(change(settings));
-        widget.PositionChanged += position => ChangeSettings(settings with { WidgetLocation = position });
+        panel.MoveIndicatorsRequested += () =>
+        {
+            if (taskbar.MoveMode)
+                taskbar.CancelMove();
+            else if (!taskbar.StartMove())
+                panel.ShowIndicatorMoveUnavailable();
+        };
+        panel.MoveIndicatorsCancelled += taskbar.CancelMove;
+        panel.ResetIndicatorPositionRequested += () =>
+        {
+            taskbar.CancelMove();
+            ChangeSettings(settings with { TaskbarPosition = null });
+        };
+        panel.Deactivated += (_, _) => taskbar.CancelMove();
+        panel.IsVisibleChanged += (_, _) =>
+        {
+            if (!panel.IsVisible)
+                taskbar.CancelMove();
+        };
+        taskbar.MoveModeChanged += panel.SetIndicatorMoveMode;
+        taskbar.PositionChanged += position => ChangeSettings(settings with { TaskbarPosition = position });
         panel.GuideDismissed += () => ChangeSettings(settings with { TrayGuideSeen = true });
         panel.UpdateCheckRequested += CheckUpdates;
         panel.RestartRequested += ApplyUpdate;
         monitor.Changed += snapshot => application.Dispatcher.BeginInvoke(() =>
         {
+            if (disposed || application.Dispatcher.HasShutdownStarted)
+                return;
             devices = snapshot;
             scanned = true;
             Render();
@@ -155,24 +174,38 @@ internal sealed class TrayApplication : IDisposable
     {
         panel.Render(devices, settings, scanned);
         taskbar.Render(devices, settings);
-        widget.Render(devices, settings);
-        toggleWidget.Checked = settings.ShowWidget;
+        try { RenderTrayIcon(); }
+        catch (Exception ex) when (ex is ExternalException or Win32Exception or ArgumentException or InvalidOperationException)
+        {
+            AppLog.Write("Обновление значка в трее", ex);
+        }
+    }
+
+    private void RenderTrayIcon()
+    {
+        var supported = devices.Where(device => device.Device.Kind != DeviceKind.Other);
         DeviceState? focus = settings.PinnedDevice is string id
-            ? devices.FirstOrDefault(device => string.Equals(device.Device.Id, id, StringComparison.OrdinalIgnoreCase))
-            : devices.FirstOrDefault(device => device.HasCurrentReading)
-                ?? devices.FirstOrDefault(device => device.KeepLastChargeVisible)
-                ?? devices.FirstOrDefault(device => device.Connected);
+            ? supported.FirstOrDefault(device => string.Equals(device.Device.Id, id, StringComparison.OrdinalIgnoreCase))
+            : supported.FirstOrDefault(device => device.HasCurrentReading)
+                ?? supported.FirstOrDefault(device => device.KeepLastChargeVisible)
+                ?? supported.FirstOrDefault(device => device.Connected);
         var appearance = TrayIcon.Appearance(focus);
         if (focus is null && settings.PinnedDevice is not null && scanned)
             appearance = ("offline", null, null, true);
         bool showAppIcon = settings.PinnedDevice is null
             || appearance is { Percent: null, Level: null, Offline: false };
-        string nextIconKey = showAppIcon ? "app" : appearance.Key;
+        bool low = TrayIcon.IsLowCharge(appearance.Percent, appearance.Level, settings.TaskbarLowCharge);
+        string nextIconKey = showAppIcon ? "app" : $"{appearance.Key}:{low}";
         if (nextIconKey != iconKey)
         {
             var next = showAppIcon ? LoadAppIcon()
-                : TrayIcon.Create(appearance.Percent, appearance.Level, appearance.Offline, focus?.IsLastReading == true);
-            tray.Icon = next;
+                : TrayIcon.Create(appearance.Percent, appearance.Level, appearance.Offline, focus?.IsLastReading == true, low);
+            try { tray.Icon = next; }
+            catch
+            {
+                next.Dispose();
+                throw;
+            }
             icon?.Dispose();
             icon = next;
             iconKey = nextIconKey;

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -13,7 +14,7 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
 {
     public static (TaskbarLayout? Layout, bool Unavailable) Read()
     {
-        IntPtr taskbar = FindWindow("Shell_TrayWnd", null);
+        IntPtr taskbar = FindTaskbar();
         if (taskbar == IntPtr.Zero || !GetWindowRect(taskbar, out var bar))
             return (null, true);
         if (!IsWindowVisible(taskbar) || bar.Width <= bar.Height)
@@ -53,11 +54,14 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
             return (null, true);
 
         int margin = (int)Math.Ceiling(6 * scale);
-        bool light = Registry.GetValue(
+        return (new TaskbarLayout(taskbar, left.Value + margin, bar.Top, tray.Left - margin, bar.Height, scale, ReadLightTheme()), false);
+    }
+
+    internal static IntPtr FindTaskbar() => FindWindow("Shell_TrayWnd", null);
+
+    private static bool ReadLightTheme() => Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "SystemUsesLightTheme", 0) is 1;
-        return (new TaskbarLayout(taskbar, left.Value + margin, bar.Top, tray.Left - margin, bar.Height, scale, light), false);
-    }
 
     private static int? LeftOfGap(IntPtr taskbar, NativeRect bar, int trayLeft)
     {
@@ -90,12 +94,32 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
         return foundButton ? left : null;
     }
 
-    internal static bool IsFullscreen(IntPtr taskbar)
+    internal static bool IsStartOrSearchWindow(IntPtr window)
+    {
+        GetWindowThreadProcessId(window, out uint processId);
+        if (processId == 0)
+            return false;
+        try
+        {
+            using var process = Process.GetProcessById((int)processId);
+            string name = process.ProcessName;
+            return name.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("SearchHost", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("SearchApp", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("SearchUI", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    internal static bool IsFullscreen(Forms.Screen screen)
     {
         IntPtr window = GetForegroundWindow();
-        if (window == IntPtr.Zero || window == taskbar || window == GetShellWindow())
+        if (window == IntPtr.Zero || window == GetShellWindow())
             return false;
-        var monitor = Forms.Screen.FromHandle(taskbar).Bounds;
+        var monitor = screen.Bounds;
         var className = new StringBuilder(128);
         GetClassName(window, className, className.Capacity);
         if (className.ToString() is "WorkerW" or "Progman" or "Shell_TrayWnd")
@@ -107,6 +131,8 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
 
     internal static bool IsAbove(IntPtr window, IntPtr reference)
     {
+        if (window == IntPtr.Zero)
+            return false;
         const uint previousWindow = 3;
         IntPtr previous = GetWindow(reference, previousWindow);
         for (int remaining = 128; previous != IntPtr.Zero && remaining > 0; remaining--)
@@ -119,7 +145,7 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeRect
+    internal struct NativeRect
     {
         public int Left, Top, Right, Bottom;
         public readonly int Width => Right - Left;
@@ -147,7 +173,10 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
     private static extern uint GetDpiForWindow(IntPtr window);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
+    internal static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetShellWindow();

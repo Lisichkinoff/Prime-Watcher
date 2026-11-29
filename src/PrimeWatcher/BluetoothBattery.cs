@@ -203,7 +203,13 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
 
         private void ValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
         {
-            int? reading = Decode(args.CharacteristicValue);
+            int? reading;
+            try { reading = Decode(args.CharacteristicValue); }
+            catch (Exception ex)
+            {
+                AppLog.Write("Чтение уведомления Bluetooth", ex);
+                return;
+            }
             if (!reading.HasValue)
                 return;
             lock (gate)
