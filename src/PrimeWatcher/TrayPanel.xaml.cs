@@ -15,7 +15,7 @@ using Rectangle = System.Drawing.Rectangle;
 
 namespace PrimeWatcher;
 
-internal enum PanelView { Devices, Settings }
+internal enum PanelView { Devices, Diagnostics, Settings }
 
 internal partial class TrayPanel : Window
 {
@@ -27,7 +27,11 @@ internal partial class TrayPanel : Window
     public event Action? GuideDismissed;
     public event Action? UpdateCheckRequested;
     public event Action? RestartRequested;
+    public event Action? DiagnosticsRefreshRequested;
     private Point anchor;
+    private IReadOnlyList<DeviceState> currentDevices = [];
+    private AppSettings currentSettings = new();
+    private string? editingDevice;
     private DeviceOption[] deviceOptions = [];
     private bool settingOptions;
     private bool updatesEnabled;
@@ -49,18 +53,34 @@ internal partial class TrayPanel : Window
 
     public void Render(IReadOnlyList<DeviceState> devices, AppSettings settings, bool scanned)
     {
-        var rows = devices.Where(device => device.HasCurrentReading && device.Device.Kind != DeviceKind.Other)
-            .Select(device => new Row(device.Device.Id, device.Device.Name, device.Charge,
-            device.Detail, device.Device.Kind,
-            string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase))).ToArray();
+        currentDevices = devices;
+        currentSettings = settings;
+        var rows = devices.Where(device => (device.HasCurrentReading || device.IsLastReading) && device.Device.Kind != DeviceKind.Other)
+            .OrderByDescending(device => device.HasCurrentReading)
+            .Select(device => new Row(device.Device.Id, settings.DeviceName(device.Device), device.Charge,
+                device.Detail, device.Device.Kind,
+                string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase),
+                device.Device.HasStableIdentity, device.HasCurrentReading && device.Device.Readings.Any(reading =>
+                    TrayIcon.IsLowCharge(reading.Percent, reading.Level, settings.LowChargeFor(device.Device))))).ToArray();
         if (Devices.ItemsSource is not Row[] current || !current.SequenceEqual(rows))
             Devices.ItemsSource = rows;
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Empty.Text = scanned ? "Нет подключённых устройств с доступным зарядом." : "Поиск подключённых устройств…";
+        Empty.Text = scanned ? "Нет показаний заряда." : "Поиск подключённых устройств…";
+
+        var diagnostics = devices.Where(device => device.Connected)
+            .Select(state => new DiagnosticRow(state.Device.Id, state.Device.Name, state.Device.Transport,
+                state.HasCurrentReading ? state.Charge : "Показания заряда не получены",
+                state.Device.Kind == DeviceKind.Other, state.Device.Kind != DeviceKind.Other && state.Device.HasStableIdentity))
+            .ToArray();
+        if (DiagnosticDevices.ItemsSource is not DiagnosticRow[] currentDiagnostics || !currentDiagnostics.SequenceEqual(diagnostics))
+            DiagnosticDevices.ItemsSource = diagnostics;
+        DiagnosticsEmpty.Visibility = diagnostics.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DiagnosticsEmpty.Text = scanned ? "Подключённые периферийные устройства не найдены." : "Поиск подключённых устройств…";
+        CopyDiagnostics.IsEnabled = scanned;
 
         var options = devices.Where(state => state.Device.Kind != DeviceKind.Other
                 && (state.Connected && state.Device.CanAppearOnTaskbar || state.KeepLastChargeVisible))
-            .Select(state => (state.Device.Id, state.Device.Name, state.Device.Transport)).ToArray();
+            .Select(state => (state.Device.Id, settings.DeviceName(state.Device), state.Device.Transport)).ToArray();
         if (!options.SequenceEqual(deviceOptions.Select(option => option.Device)))
         {
             deviceOptions = options.Select(option => new DeviceOption(option)).ToArray();
@@ -120,6 +140,12 @@ internal partial class TrayPanel : Window
         DownloadProgress.Visibility = progress.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if (progress is int percent)
             DownloadProgress.Value = percent;
+    }
+
+    public void ShowReleaseNotes(string notes)
+    {
+        UpdateNotes.Text = notes;
+        UpdateNotesBlock.Visibility = notes.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     public void ShowNotice(string message)
@@ -190,18 +216,87 @@ internal partial class TrayPanel : Window
 
     private void SelectView(PanelView view)
     {
-        if (view == PanelView.Devices)
+        if (view != PanelView.Settings)
             MoveIndicatorsCancelled?.Invoke();
         SettingsView.Visibility = view == PanelView.Settings ? Visibility.Visible : Visibility.Collapsed;
         DeviceView.Visibility = view == PanelView.Devices ? Visibility.Visible : Visibility.Collapsed;
+        DiagnosticView.Visibility = view == PanelView.Diagnostics ? Visibility.Visible : Visibility.Collapsed;
         SettingsTab.Tag = view == PanelView.Settings ? "Selected" : null;
         DevicesTab.Tag = view == PanelView.Devices ? "Selected" : null;
+        DiagnosticsTab.Tag = view == PanelView.Diagnostics ? "Selected" : null;
     }
 
     private void ShowDevices(object sender, RoutedEventArgs args) => SelectView(PanelView.Devices);
+    private void ShowDiagnostics(object sender, RoutedEventArgs args) => SelectView(PanelView.Diagnostics);
     private void ShowSettings(object sender, RoutedEventArgs args) => SelectView(PanelView.Settings);
     private void ClosePanel(object sender, RoutedEventArgs args) => Hide();
     private void PinDevice(object sender, RoutedEventArgs args) => PinRequested?.Invoke((string)((Button)sender).Tag);
+
+    private void EditDevice(object sender, RoutedEventArgs args)
+    {
+        string id = (string)((Button)sender).Tag;
+        var state = currentDevices.FirstOrDefault(device => device.Device.Id == id && device.Device.HasStableIdentity);
+        if (state is null)
+            return;
+
+        editingDevice = id;
+        var value = currentSettings.PerDevice.GetValueOrDefault(id);
+        DeviceEditorTitle.Text = state.Device.Name;
+        DeviceNameInput.Text = value?.Name ?? "";
+        DeviceThresholdInput.Text = value?.LowCharge?.ToString() ?? "";
+        DeviceEditorError.Visibility = Visibility.Collapsed;
+        SelectView(PanelView.Devices);
+        DeviceEditor.Visibility = Visibility.Visible;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            DeviceEditor.BringIntoView();
+            DeviceNameInput.Focus();
+        }));
+    }
+
+    private void SaveDevice(object sender, RoutedEventArgs args)
+    {
+        if (editingDevice is not string id)
+            return;
+
+        string name = DeviceNameInput.Text.Trim();
+        string threshold = DeviceThresholdInput.Text.Trim();
+        int percent = 0;
+        if (threshold.Length > 0 && (!int.TryParse(threshold, out percent) || percent is < 0 or > 100))
+        {
+            DeviceEditorError.Visibility = Visibility.Visible;
+            DeviceThresholdInput.Focus();
+            return;
+        }
+
+        var value = new DeviceSettings(name.Length == 0 ? null : name,
+            threshold.Length == 0 ? null : percent);
+        SettingsChanged?.Invoke(settings => settings.WithDeviceSettings(id, value));
+        CloseDeviceEditor();
+    }
+
+    private void CancelDeviceEdit(object sender, RoutedEventArgs args) => CloseDeviceEditor();
+
+    private void CloseDeviceEditor()
+    {
+        editingDevice = null;
+        DeviceEditor.Visibility = Visibility.Collapsed;
+    }
+
+    private void RefreshDiagnostics(object sender, RoutedEventArgs args) => DiagnosticsRefreshRequested?.Invoke();
+
+    private void CopyDiagnosticsClicked(object sender, RoutedEventArgs args)
+    {
+        try
+        {
+            Clipboard.SetText(DeviceDiagnostics.Report(currentDevices.Where(device => device.Connected).Select(device => device.Device)));
+            ShowNotice("Диагностика скопирована.");
+        }
+        catch (ExternalException)
+        {
+            ShowNotice("Не удалось скопировать диагностику. Попробуйте ещё раз.");
+        }
+    }
     private void AutoStartChanged(object sender, RoutedEventArgs args) =>
         SettingsChanged?.Invoke(settings => settings with { AutoStart = AutoStart.IsChecked == true });
     private void TaskbarIndicatorsChanged(object sender, RoutedEventArgs args) =>
@@ -257,12 +352,15 @@ internal partial class TrayPanel : Window
         GuideDismissed?.Invoke();
     }
 
-    private sealed record Row(string Id, string Name, string Charge, string Detail, DeviceKind Kind, bool IsPinned)
+    private sealed record Row(string Id, string Name, string Charge, string Detail, DeviceKind Kind, bool IsPinned,
+        bool CanConfigure, bool IsLow)
     {
         public Geometry Glyph => TaskbarIndicators.DeviceGlyph(Kind);
         public string PinLabel => IsPinned ? "Открепить" : "Закрепить";
         public string PinDescription => $"{PinLabel} {Name} в трее";
     }
+
+    private sealed record DiagnosticRow(string Id, string Name, string Transport, string Charge, bool Unclassified, bool CanConfigure);
 
     private sealed class DeviceOption((string Id, string Name, string Transport) device) : INotifyPropertyChanged
     {

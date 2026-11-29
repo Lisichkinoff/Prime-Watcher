@@ -16,6 +16,7 @@
         <SolidColorBrush x:Key="Accent" Color="#C4B4FF" />
         <SolidColorBrush x:Key="PanelFill" Color="#292B38" />
         <SolidColorBrush x:Key="PanelLine" Color="#3A3C4D" />
+        <BooleanToVisibilityConverter x:Key="VisibleWhenTrue" />
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="CornerRadius" Value="13" />
             <Setter Property="Padding" Value="12" />
@@ -26,6 +27,13 @@
         <Style x:Key="SectionHeading" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="0,0,0,8" />
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Foreground" Value="#F2EFFA" />
+            <Setter Property="Background" Value="#252632" />
+            <Setter Property="BorderBrush" Value="#827E94" />
+            <Setter Property="CaretBrush" Value="#F2EFFA" />
+            <Setter Property="Padding" Value="6,4" />
         </Style>
         <Style TargetType="Button">
             <Setter Property="Foreground" Value="#F2EFFA" />
@@ -166,9 +174,11 @@
                 </Button>
             </Grid>
             <Border DockPanel.Dock="Top" Background="#252632" CornerRadius="13" Padding="3" Margin="0,0,0,12">
-                <UniformGrid Columns="2">
+                <UniformGrid Columns="3">
                     <Button x:Name="DevicesTab" Style="{StaticResource TabButton}" Content="Устройства"
                             Tag="Selected" Click="ShowDevices" />
+                    <Button x:Name="DiagnosticsTab" Style="{StaticResource TabButton}" Content="Диагностика"
+                            Click="ShowDiagnostics" />
                     <Button x:Name="SettingsTab" Style="{StaticResource TabButton}" Content="Настройки"
                             Click="ShowSettings" />
                 </UniformGrid>
@@ -189,6 +199,25 @@
             <Grid>
                 <ScrollViewer x:Name="DeviceView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
+                        <Border x:Name="DeviceEditor" Style="{StaticResource Card}" Visibility="Collapsed" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock x:Name="DeviceEditorTitle" Style="{StaticResource SectionHeading}" TextWrapping="Wrap" />
+                                <TextBlock Text="Имя устройства" Margin="0,0,0,3" />
+                                <TextBox x:Name="DeviceNameInput" MaxLength="60" AutomationProperties.Name="Имя устройства" />
+                                <TextBlock Text="Порог низкого заряда, %" Margin="0,9,0,3" />
+                                <TextBox x:Name="DeviceThresholdInput" MaxLength="3" Width="64" HorizontalAlignment="Left"
+                                         AutomationProperties.Name="Порог низкого заряда в процентах" />
+                                <TextBlock Text="Пустые поля используют имя устройства и общий порог."
+                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                <TextBlock x:Name="DeviceEditorError" Text="Введите число от 0 до 100."
+                                           Foreground="#FF9BAD" Visibility="Collapsed" Margin="0,4,0,0"
+                                           AutomationProperties.LiveSetting="Polite" />
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button Content="Сохранить" Click="SaveDevice" Margin="0,0,7,0" />
+                                    <Button Content="Отмена" Click="CancelDeviceEdit" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
                         <TextBlock x:Name="Empty" Text="Поиск подключённых устройств…" Margin="0,4,0,8"
                                    Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
                         <ItemsControl x:Name="Devices">
@@ -213,13 +242,63 @@
                                                 <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap"
                                                            Margin="0,2,0,0" Foreground="{StaticResource Muted}" />
                                                 <TextBlock Text="{Binding Charge}" Margin="0,5,0,0" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource Accent}" TextWrapping="Wrap" />
+                                                           TextWrapping="Wrap">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{StaticResource Accent}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsLow}" Value="True">
+                                                                    <Setter Property="Foreground" Value="#FF9BAD" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </StackPanel>
-                                            <Button Grid.Column="2" Margin="9,0,0,0" FontSize="12"
-                                                    Content="{Binding PinLabel}" Tag="{Binding Id}"
-                                                    ToolTip="{Binding PinDescription}"
-                                                    AutomationProperties.Name="{Binding PinDescription}"
-                                                    Click="PinDevice" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="2" Margin="9,0,0,0" VerticalAlignment="Center">
+                                                <Button FontSize="12" Content="{Binding PinLabel}" Tag="{Binding Id}"
+                                                        ToolTip="{Binding PinDescription}"
+                                                        AutomationProperties.Name="{Binding PinDescription}" Click="PinDevice" />
+                                                <Button FontSize="12" Content="Настроить" Tag="{Binding Id}" Click="EditDevice"
+                                                        Margin="0,4,0,0" Visibility="{Binding CanConfigure, Converter={StaticResource VisibleWhenTrue}}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+                <ScrollViewer x:Name="DiagnosticView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <WrapPanel Margin="0,0,0,8">
+                            <Button Content="Обновить" Click="RefreshDiagnostics" Margin="0,0,7,0" />
+                            <Button x:Name="CopyDiagnostics" Content="Скопировать диагностику"
+                                    Click="CopyDiagnosticsClicked" IsEnabled="False" />
+                        </WrapPanel>
+                        <TextBlock x:Name="DiagnosticsEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                        <ItemsControl x:Name="DiagnosticDevices">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Card}" Margin="0,0,0,7">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Transport}" Foreground="{StaticResource Muted}"
+                                                           FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                <TextBlock Text="{Binding Charge}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                                <TextBlock Text="Тип устройства не определён" Foreground="{StaticResource Muted}"
+                                                           FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                           Visibility="{Binding Unclassified, Converter={StaticResource VisibleWhenTrue}}" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="Настроить" Tag="{Binding Id}" Click="EditDevice"
+                                                    VerticalAlignment="Center" Margin="8,0,0,0" FontSize="12"
+                                                    Visibility="{Binding CanConfigure, Converter={StaticResource VisibleWhenTrue}}" />
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
@@ -308,12 +387,16 @@
                                 <ProgressBar x:Name="DownloadProgress" Minimum="0" Maximum="100" Height="5"
                                              Foreground="{StaticResource Accent}" Margin="0,8,0,0"
                                              AutomationProperties.Name="Загрузка обновления" Visibility="Collapsed" />
-                                <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
+                                <StackPanel x:Name="UpdateNotesBlock" Margin="0,8,0,0" Visibility="Collapsed">
+                                    <TextBlock Text="Что нового" FontWeight="SemiBold" Margin="0,0,0,3" />
+                                    <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" Foreground="{StaticResource Muted}" />
+                                </StackPanel>
+                                <WrapPanel Margin="0,9,0,0">
                                     <Button x:Name="CheckForUpdates" Content="Проверить обновления"
                                             HorizontalAlignment="Left" Click="CheckForUpdatesClicked" />
                                     <Button x:Name="Restart" Content="Перезапустить сейчас" HorizontalAlignment="Left"
                                             Click="RestartClicked" Visibility="Collapsed" />
-                                </StackPanel>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>

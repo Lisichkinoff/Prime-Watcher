@@ -193,26 +193,47 @@ internal static class ReceiverBatteries
                 byte[]? status = await Request(unified, 1);
                 if (status is not null && capabilities is not null)
                 {
+                    ChargingState charging = LogitechCharging(status[2]);
                     if ((capabilities[1] & 2) != 0 && status[0] <= 100)
-                        reading = new("", status[0]);
+                        reading = new("", status[0], Charging: charging);
                     else if (status[1] is 1 or 2 or 4 or 8)
                         reading = new("", Level: status[1] switch
                         {
                             8 => BatteryLevel.Full,
                             4 => BatteryLevel.Medium,
                             _ => BatteryLevel.Low
-                        });
+                        }, Charging: charging);
+                    else if (charging == ChargingState.Full)
+                        reading = new("", Level: BatteryLevel.Full, Charging: charging);
+                    else if (charging == ChargingState.Charging)
+                        reading = new("", Charging: charging);
                 }
             }
             if (reading is null && await Feature(0x1000) is var standard && standard != 0
                 && await Request(standard, 0) is { } battery && battery[0] <= 100)
-                reading = new("", battery[0]);
+            {
+                ChargingState charging = battery[2] == 4 ? ChargingState.Charging : LogitechCharging(battery[2]);
+                int? percent = charging switch
+                {
+                    ChargingState.Full => 100,
+                    ChargingState.Charging when battery[0] == 0 => null,
+                    _ => battery[0]
+                };
+                reading = new("", percent, Charging: charging);
+            }
 
             devices.Add(new DeviceSample($"receiver:{id}:{slot}:{name}", name, kind.Value, "Logitech USB 2,4 ГГц",
                 reading is null ? [] : [reading], Wireless: true));
         }
         return devices.Count == 0 ? null : devices.ToArray();
     }
+
+    private static ChargingState LogitechCharging(byte status) => status switch
+    {
+        1 or 2 => ChargingState.Charging,
+        3 => ChargingState.Full,
+        _ => ChargingState.Unknown
+    };
 
     public static string ExplainGenericDevice(string instance, DeviceKind kind, string name)
     {

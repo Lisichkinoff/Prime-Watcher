@@ -31,7 +31,7 @@ internal sealed class TrayApplication : IDisposable
     private AppSettings settings = AppSettings.Load();
     private Icon? icon;
     private string? iconKey;
-    private IReadOnlyList<DeviceState> devices = [];
+    private IReadOnlyList<DeviceState> devices;
     private bool scanned;
     private bool checking;
     private bool disposed;
@@ -39,6 +39,7 @@ internal sealed class TrayApplication : IDisposable
     public TrayApplication(Application application)
     {
         this.application = application;
+        devices = monitor.SavedDevices;
         taskbar = new TaskbarIndicators();
         menu.Items.Add("Открыть Prime Watcher", null, (_, _) => OpenPanel());
         menu.Items.Add("Настройки", null, (_, _) => OpenPanel(PanelView.Settings));
@@ -53,6 +54,11 @@ internal sealed class TrayApplication : IDisposable
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => application.Shutdown());
         tray.ContextMenuStrip = menu;
+        tray.BalloonTipClicked += (_, _) =>
+        {
+            OpenPanel(PanelView.Settings);
+            panel.ScrollToUpdates();
+        };
         tray.MouseClick += (_, args) =>
         {
             if (args.Button != Forms.MouseButtons.Left)
@@ -92,6 +98,7 @@ internal sealed class TrayApplication : IDisposable
         panel.GuideDismissed += () => ChangeSettings(settings with { TrayGuideSeen = true });
         panel.UpdateCheckRequested += CheckUpdates;
         panel.RestartRequested += ApplyUpdate;
+        panel.DiagnosticsRefreshRequested += monitor.RequestRefresh;
         monitor.Changed += snapshot => application.Dispatcher.BeginInvoke(() =>
         {
             if (disposed || application.Dispatcher.HasShutdownStarted)
@@ -194,7 +201,8 @@ internal sealed class TrayApplication : IDisposable
             appearance = ("offline", null, null, true);
         bool showAppIcon = settings.PinnedDevice is null
             || appearance is { Percent: null, Level: null, Offline: false };
-        bool low = TrayIcon.IsLowCharge(appearance.Percent, appearance.Level, settings.TaskbarLowCharge);
+        bool low = focus is not null && TrayIcon.IsLowCharge(appearance.Percent, appearance.Level,
+            settings.LowChargeFor(focus.Device));
         string nextIconKey = showAppIcon ? "app" : $"{appearance.Key}:{low}";
         if (nextIconKey != iconKey)
         {
@@ -212,7 +220,7 @@ internal sealed class TrayApplication : IDisposable
         }
 
         string tooltip = focus is not null
-            ? $"{focus.Device.Name} · {(focus.Connected || focus.KeepLastChargeVisible ? focus.Charge : "Отключено")}"
+            ? $"{settings.DeviceName(focus.Device)} · {(focus.Connected || focus.IsLastReading ? focus.Charge : "Отключено")}"
             : appearance.Offline ? "Prime Watcher · Устройство отключено" : "Prime Watcher";
         tray.Text = tooltip.Length <= 127 ? tooltip : tooltip[..126] + "…";
     }
@@ -239,10 +247,11 @@ internal sealed class TrayApplication : IDisposable
         {
             if (updates.UpdatePendingRestart is { } pending)
             {
-                ShowReadyUpdate(pending.Version.ToString());
+                ShowReadyUpdate(pending, ReleaseNotes.Summarize(pending.NotesMarkdown));
                 return;
             }
             restart.Visible = false;
+            panel.ShowReleaseNotes("");
             panel.ShowUpdate("Проверка обновлений…", busy: true);
             UpdateInfo? available = await updates.CheckForUpdatesAsync();
             if (disposed)
@@ -254,6 +263,8 @@ internal sealed class TrayApplication : IDisposable
             }
 
             string version = available.TargetFullRelease.Version.ToString();
+            string notes = ReleaseNotes.Summarize(available.TargetFullRelease.NotesMarkdown);
+            panel.ShowReleaseNotes(notes);
             downloading = true;
             panel.ShowUpdate($"Скачивание версии {version}…", busy: true, progress: 0);
             IProgress<int> progress = new Progress<int>(percent =>
@@ -265,8 +276,11 @@ internal sealed class TrayApplication : IDisposable
             downloading = false;
             if (disposed)
                 return;
-            ShowReadyUpdate(version);
-            tray.ShowBalloonTip(3500, "Prime Watcher", $"Версия {version} установится при следующем запуске.", Forms.ToolTipIcon.Info);
+            ShowReadyUpdate(available.TargetFullRelease, notes);
+            string balloon = notes.Length == 0 ? $"Версия {version} установится при следующем запуске." : notes;
+            if (balloon.Length > 240)
+                balloon = balloon[..239].TrimEnd() + "…";
+            tray.ShowBalloonTip(5000, $"Prime Watcher {version}", balloon, Forms.ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
@@ -287,10 +301,11 @@ internal sealed class TrayApplication : IDisposable
         }
     }
 
-    private void ShowReadyUpdate(string version)
+    private void ShowReadyUpdate(VelopackAsset update, string notes)
     {
         restart.Visible = true;
-        panel.ShowUpdate($"Версия {version} скачана. Обновление установится при следующем запуске.", ready: true);
+        panel.ShowReleaseNotes(notes);
+        panel.ShowUpdate($"Версия {update.Version} скачана. Обновление установится при следующем запуске.", ready: true);
     }
 
     private void ApplyUpdate()

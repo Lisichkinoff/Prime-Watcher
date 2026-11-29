@@ -18,10 +18,23 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     public DeviceKind[] TaskbarHiddenKinds { get; init; } = [];
     public string[] TaskbarHiddenDevices { get; init; } = [];
     public int TaskbarLowCharge { get; init; } = 15;
+    public Dictionary<string, DeviceSettings> PerDevice { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public IndicatorPosition? TaskbarPosition { get; init; }
 
     public bool IsTaskbarKindEnabled(DeviceKind kind) => kind != DeviceKind.Other && !TaskbarHiddenKinds.Contains(kind);
     public bool IsTaskbarDeviceEnabled(string id) => !TaskbarHiddenDevices.Contains(id, StringComparer.OrdinalIgnoreCase);
+    public string DeviceName(DeviceSample device) => PerDevice.GetValueOrDefault(device.Id)?.Name ?? device.Name;
+    public int LowChargeFor(DeviceSample device) => PerDevice.GetValueOrDefault(device.Id)?.LowCharge ?? TaskbarLowCharge;
+
+    public AppSettings WithDeviceSettings(string id, DeviceSettings value)
+    {
+        var updated = new Dictionary<string, DeviceSettings>(PerDevice, StringComparer.OrdinalIgnoreCase);
+        if (value is { Name: null, LowCharge: null })
+            updated.Remove(id);
+        else
+            updated[id] = value;
+        return this with { PerDevice = updated };
+    }
 
     public IEnumerable<DeviceState> GetTaskbarDevices(IEnumerable<DeviceState> devices)
     {
@@ -48,12 +61,23 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
         try
         {
             if (File.Exists(SettingsFile) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile)) is { } saved)
+            {
+                var perDevice = new Dictionary<string, DeviceSettings>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (id, value) in saved.PerDevice ?? [])
+                    if (value is not null)
+                        perDevice[id] = value with
+                        {
+                            Name = string.IsNullOrWhiteSpace(value.Name) ? null : value.Name.Trim(),
+                            LowCharge = value.LowCharge is int charge ? Math.Clamp(charge, 0, 100) : null
+                        };
                 return saved with
                 {
                     TaskbarHiddenKinds = saved.TaskbarHiddenKinds ?? [],
                     TaskbarHiddenDevices = saved.TaskbarHiddenDevices ?? [],
-                    TaskbarLowCharge = Math.Clamp(saved.TaskbarLowCharge, 0, 100)
+                    TaskbarLowCharge = Math.Clamp(saved.TaskbarLowCharge, 0, 100),
+                    PerDevice = perDevice
                 };
+            }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -86,3 +110,4 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
 }
 
 internal sealed record IndicatorPosition(int X, int Y);
+internal sealed record DeviceSettings(string? Name, int? LowCharge);

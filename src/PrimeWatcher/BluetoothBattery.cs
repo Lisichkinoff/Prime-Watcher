@@ -14,6 +14,7 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
 {
     private static readonly Guid BatteryService = BluetoothUuidHelper.FromShortId(0x180F);
     private static readonly Guid BatteryLevelCharacteristic = BluetoothUuidHelper.FromShortId(0x2A19);
+    private static readonly Guid BatteryStatusCharacteristic = BluetoothUuidHelper.FromShortId(0x2BED);
     private readonly List<GattDeviceService> services = [];
     private readonly List<BatteryPart> parts = [];
     private BluetoothLEDevice? device;
@@ -41,11 +42,12 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
             }
         }
 
-        await Task.WhenAll(parts.Select(part => part.PollAsync(cancellation)));
-        if (parts.Count == 0 || parts.All(part => part.Reading.Percent is null))
+        await Task.WhenAll(parts.SelectMany(part => new[] { part.PollAsync(cancellation), part.PollStatusAsync(cancellation) }));
+        var readings = parts.Select(part => part.Reading).ToArray();
+        if (readings.All(reading => !reading.HasLevel && reading.Charging == ChargingState.Unknown))
             return [];
 
-        return parts.Select(part => part.Reading).ToArray();
+        return readings;
     }
 
     private async Task DiscoverAsync(CancellationToken cancellation)
@@ -64,19 +66,23 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
             return;
 
         services.AddRange(result.Services);
-        var characteristics = new List<GattCharacteristic>();
+        var characteristics = new List<(GattCharacteristic Level, GattCharacteristic? Status)>();
         foreach (GattDeviceService service in services)
         {
-            var found = await service.GetCharacteristicsForUuidAsync(BatteryLevelCharacteristic, BluetoothCacheMode.Cached).AsTask(token);
-            if (found.Status == GattCommunicationStatus.Success)
-                characteristics.AddRange(found.Characteristics);
+            var found = await service.GetCharacteristicsAsync(BluetoothCacheMode.Cached).AsTask(token);
+            if (found.Status != GattCommunicationStatus.Success)
+                continue;
+            var status = found.Characteristics.FirstOrDefault(item => item.Uuid == BatteryStatusCharacteristic
+                && item.CharacteristicProperties.HasFlag(GattCharacteristicProperties.Read));
+            characteristics.AddRange(found.Characteristics.Where(item => item.Uuid == BatteryLevelCharacteristic)
+                .Select(level => (level, status)));
         }
 
         for (int index = 0; index < characteristics.Count; index++)
         {
-            GattCharacteristic characteristic = characteristics[index];
+            var (characteristic, status) = characteristics[index];
             parts.Add(new BatteryPart(characteristic,
-                Label(characteristic, characteristics.Count, index + 1), onChanged));
+                Label(characteristic, characteristics.Count, index + 1), status, onChanged));
         }
         await Task.WhenAll(parts.Select(part => part.SubscribeAsync(token)));
     }
@@ -123,7 +129,19 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
         }
     }
 
-    private sealed class BatteryPart(GattCharacteristic characteristic, string label, Action onChanged) : IDisposable
+    internal static ChargingState DecodePowerState(byte state, int? percent)
+    {
+        if ((state & 1) == 0)
+            return ChargingState.Unknown;
+        int chargeState = (state >> 5) & 3;
+        bool externalPower = ((state >> 1) & 3) == 1 || ((state >> 3) & 3) == 1;
+        return chargeState == 1 ? ChargingState.Charging
+            : chargeState == 3 && externalPower && percent == 100 ? ChargingState.Full
+            : ChargingState.Unknown;
+    }
+
+    private sealed class BatteryPart(GattCharacteristic characteristic, string label, GattCharacteristic? statusCharacteristic,
+        Action onChanged) : IDisposable
     {
         private readonly object gate = new();
         private bool subscribed;
@@ -131,13 +149,16 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
         private DateTimeOffset? observedAt;
         private int revision;
         private DateTimeOffset lastPoll;
+        private DateTimeOffset lastStatusPoll;
+        private byte powerState;
 
         public BatteryReading Reading
         {
             get
             {
                 lock (gate)
-                    return new BatteryReading(label, percent, ObservedAt: observedAt);
+                    return new BatteryReading(label, percent, ObservedAt: observedAt,
+                        Charging: DecodePowerState(powerState, percent));
             }
         }
 
@@ -199,6 +220,33 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
                         percent = null;
                 }
             }
+        }
+
+        public async Task PollStatusAsync(CancellationToken cancellation)
+        {
+            if (statusCharacteristic is null || DateTimeOffset.UtcNow - lastStatusPoll < TimeSpan.FromSeconds(12))
+                return;
+
+            lastStatusPoll = DateTimeOffset.UtcNow;
+            byte state = 0;
+            try
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                var response = await statusCharacteristic.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(deadline.Token);
+                if (response.Status == GattCommunicationStatus.Success && response.Value?.Length >= 3)
+                {
+                    using var reader = DataReader.FromBuffer(response.Value);
+                    reader.ReadByte(); // Flags
+                    state = reader.ReadByte(); // Low byte of Power State
+                }
+            }
+            catch (Exception ex) when (!cancellation.IsCancellationRequested)
+            {
+                Trace.WriteLine(ex);
+            }
+            lock (gate)
+                powerState = state;
         }
 
         private void ValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)

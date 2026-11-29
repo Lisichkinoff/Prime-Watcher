@@ -179,9 +179,10 @@ internal sealed class TaskbarIndicators : Window
                 bool selected = string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
                 string? value = !settings.TaskbarShowValues ? null : appearance.Percent is int percent ? $"{percent}%"
                     : appearance.Level is BatteryLevel level ? LevelSymbol(level) : "—";
-                bool low = TrayIcon.IsLowCharge(appearance.Percent, appearance.Level, settings.TaskbarLowCharge);
+                bool low = TrayIcon.IsLowCharge(appearance.Percent, appearance.Level, settings.LowChargeFor(device.Device));
                 return new Indicator(device.Device.Kind, value,
-                    $"{device.Device.Name} · {device.Charge} · {device.Detail}", selected, device.IsLastReading, low);
+                    $"{settings.DeviceName(device.Device)} · {device.Charge} · {device.Detail}",
+                    selected, device.IsLastReading, low, device.IsCharging);
             }).ToArray();
 
         if (!enabled || indicators.Length == 0)
@@ -556,13 +557,16 @@ internal sealed class TaskbarIndicators : Window
             ToolTip = indicator.Description
         };
         AutomationProperties.SetName(item, indicator.Description);
-        item.Children.Add(new Path
+        var glyph = new Grid
         {
-            Data = DeviceGlyph(indicator.Kind),
             Width = 16,
             Height = 16,
             Margin = indicator.Value is null ? new Thickness(7, 0, 7, 0) : new Thickness(4, 0, 5, 0),
-            VerticalAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        glyph.Children.Add(new Path
+        {
+            Data = DeviceGlyph(indicator.Kind),
             Stretch = Stretch.Uniform,
             Stroke = foreground,
             StrokeThickness = 1.25,
@@ -570,6 +574,21 @@ internal sealed class TaskbarIndicators : Window
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round
         });
+        if (indicator.Charging)
+        {
+            glyph.Children.Add(new Path
+            {
+                Data = ChargingGlyph,
+                Fill = foreground,
+                Stretch = Stretch.Uniform,
+                Width = 6,
+                Height = 9,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, -4, -3)
+            });
+        }
+        item.Children.Add(glyph);
         if (indicator.Value is not null)
         {
             item.Children.Add(new TextBlock
@@ -622,7 +641,9 @@ internal sealed class TaskbarIndicators : Window
         return shadow;
     }
 
-    private sealed record Indicator(DeviceKind Kind, string? Value, string Description, bool Selected, bool LastReading, bool Low);
+    private static readonly Geometry ChargingGlyph = Geometry.Parse("M 4,0 L 0,5 3,5 2,9 6,3 3,3 Z");
+    private sealed record Indicator(DeviceKind Kind, string? Value, string Description, bool Selected, bool LastReading,
+        bool Low, bool Charging);
 
     private delegate void WinEventCallback(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
         uint eventThread, uint eventTime);

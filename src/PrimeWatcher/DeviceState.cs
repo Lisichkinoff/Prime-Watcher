@@ -6,10 +6,12 @@ namespace PrimeWatcher;
 
 internal enum DeviceKind { Headset, Mouse, Keyboard, Gamepad, Other }
 internal enum BatteryLevel { Empty, Low, Medium, Full }
+internal enum ChargingState { Unknown, Charging, Full }
 
 internal sealed record BatteryReading(string Label, int? Percent = null, BatteryLevel? Level = null,
-    DateTimeOffset? ObservedAt = null)
+    DateTimeOffset? ObservedAt = null, ChargingState Charging = ChargingState.Unknown)
 {
+    public bool HasLevel => Percent.HasValue || Level.HasValue;
     public string Text => Percent is int percent ? $"{percent}%" : Level switch
     {
         BatteryLevel.Empty => "Разряжен",
@@ -25,18 +27,30 @@ internal sealed record DeviceSample(string Id, string Name, DeviceKind Kind, str
 {
     public string Charge => FormatCharge(Readings);
     public bool CanAppearOnTaskbar => Kind == DeviceKind.Gamepad || Wireless || Readings.Count > 0;
-    public bool HasBatteryReading => Readings.Any(reading => reading.Percent.HasValue || reading.Level.HasValue);
+    public bool HasBatteryReading => Readings.Any(reading => reading.HasLevel || reading.Charging != ChargingState.Unknown);
+    // XInput slots can refer to a different controller on the next connection.
+    public bool HasStableIdentity => !Id.StartsWith("xinput:", StringComparison.OrdinalIgnoreCase);
 
     public static string FormatCharge(IReadOnlyList<BatteryReading> readings) => readings.Count == 0
         ? "Заряд недоступен"
         : string.Join(" · ", readings.Select(value =>
-            value.Label.Length == 0 ? value.Text : $"{value.Label} {value.Text}"));
+        {
+            string label = value.Label.Length == 0 ? value.Text : $"{value.Label} {value.Text}";
+            return value.Charging switch
+            {
+                ChargingState.Charging => value.HasLevel ? $"{label} ⚡ Заряжается"
+                    : $"{value.Label} ⚡ Заряжается".TrimStart(),
+                ChargingState.Full when value.Percent.HasValue => $"{label} (полностью заряжено)",
+                _ => label
+            };
+        }));
 }
 
 internal sealed record DeviceState(DeviceSample Device, bool Connected,
     IReadOnlyList<BatteryReading> LastReadings, DateTimeOffset? ObservedAt)
 {
     public bool HasCurrentReading => Connected && Device.HasBatteryReading;
+    public bool IsCharging => HasCurrentReading && Device.Readings.Any(reading => reading.Charging == ChargingState.Charging);
     public IReadOnlyList<BatteryReading> DisplayReadings => HasCurrentReading ? Device.Readings : LastReadings;
     public bool IsLastReading => !HasCurrentReading && LastReadings.Count > 0;
     public bool KeepLastChargeVisible => Device.Wireless && Device.Kind is (DeviceKind.Mouse or DeviceKind.Keyboard)
@@ -44,7 +58,7 @@ internal sealed record DeviceState(DeviceSample Device, bool Connected,
 
     public string Detail => Connected
         ? IsLastReading && ObservedAt is DateTimeOffset observed
-            ? $"Последний замер · {observed.ToLocalTime():dd.MM.yyyy HH:mm}"
+            ? $"{Device.Transport} · Последний замер {observed.ToLocalTime():dd.MM.yyyy HH:mm}"
             : $"Подключено · {Device.Transport}"
         : ObservedAt is DateTimeOffset time
             ? $"Отключено · {time.ToLocalTime():dd.MM.yyyy HH:mm}"
@@ -59,6 +73,12 @@ internal sealed class DeviceHistory
 {
     private readonly Dictionary<string, DeviceState> states = new(StringComparer.OrdinalIgnoreCase);
 
+    public DeviceHistory(IEnumerable<DeviceState>? saved = null)
+    {
+        foreach (DeviceState state in saved ?? [])
+            states[state.Device.Id] = state;
+    }
+
     public IReadOnlyList<DeviceState> Update(IEnumerable<DeviceSample> samples, DateTimeOffset now)
     {
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -68,11 +88,18 @@ internal sealed class DeviceHistory
             states.TryGetValue(sample.Id, out DeviceState? previous);
             var current = !sample.Wireless && previous is { Device.Wireless: true }
                 ? sample with { Wireless = true } : sample;
-            var observed = sample.Readings.Where(value => value.Percent.HasValue || value.Level.HasValue)
+            var observed = sample.Readings.Where(value => value.HasLevel)
                 .Select(value => (DateTimeOffset?)(value.ObservedAt ?? now)).Max();
-            states[sample.Id] = new DeviceState(current, true,
-                observed.HasValue ? sample.Readings : previous?.LastReadings ?? [],
-                observed ?? previous?.ObservedAt);
+            var lastReadings = previous?.LastReadings ?? [];
+            if (observed.HasValue)
+            {
+                var savedReadings = lastReadings;
+                lastReadings = sample.Readings.Select(value => value.HasLevel
+                        ? value with { Charging = ChargingState.Unknown, ObservedAt = value.ObservedAt ?? now }
+                        : savedReadings.FirstOrDefault(saved => saved.Label == value.Label))
+                    .OfType<BatteryReading>().ToArray();
+            }
+            states[sample.Id] = new DeviceState(current, true, lastReadings, observed ?? previous?.ObservedAt);
         }
 
         foreach (string id in states.Keys.Where(id => !present.Contains(id)).ToArray())

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -7,15 +8,19 @@ namespace PrimeWatcher;
 
 internal sealed class DeviceMonitor : IDisposable
 {
-    private readonly DeviceHistory history = new();
+    private readonly BatteryHistoryStore historyStore = new(Path.Combine(AppSettings.DirectoryPath, "battery-history.json"));
+    private readonly DeviceHistory history;
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim refresh = new(0, 1);
     private readonly WindowsDevices devices;
 
     public event Action<IReadOnlyList<DeviceState>>? Changed;
+    public IReadOnlyList<DeviceState> SavedDevices { get; }
 
     public DeviceMonitor()
     {
+        SavedDevices = historyStore.Load();
+        history = new DeviceHistory(SavedDevices);
         devices = new WindowsDevices(RequestRefresh);
     }
 
@@ -39,7 +44,9 @@ internal sealed class DeviceMonitor : IDisposable
                 try
                 {
                     var snapshot = await devices.ScanAsync(lifetime.Token);
-                    Changed?.Invoke(history.Update(snapshot, DateTimeOffset.Now));
+                    var current = history.Update(snapshot, DateTimeOffset.Now);
+                    historyStore.Save(current);
+                    Changed?.Invoke(current);
                 }
                 catch (Exception ex) when (!lifetime.IsCancellationRequested)
                 {
