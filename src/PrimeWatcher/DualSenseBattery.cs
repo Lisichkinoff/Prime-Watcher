@@ -32,7 +32,7 @@ internal sealed record DualSenseBattery(string Path, string Name, bool IsBluetoo
         return null;
     }
 
-    public async Task<BatteryReading?> ReadAsync(CancellationToken cancellation)
+    public async Task<BatteryReading?> ReadAsync(bool compatibilityMode, CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromMilliseconds(750));
@@ -54,6 +54,8 @@ internal sealed record DualSenseBattery(string Path, string Name, bool IsBluetoo
 
                 if (IsBluetooth && report[0] == 0x01 && !requested)
                 {
+                    if (compatibilityMode)
+                        return null;
                     // The basic Bluetooth report omits the battery. Reading calibration enables report 0x31.
                     deadline.Token.ThrowIfCancellationRequested();
                     requested = true;

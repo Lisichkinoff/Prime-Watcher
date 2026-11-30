@@ -50,8 +50,8 @@ internal static class Program
         {
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             using var devices = new WindowsDevices(() => { });
-            var samples = await devices.ScanAsync(cancellation.Token);
-            await File.WriteAllTextAsync(path, DeviceDiagnostics.Report(samples), cancellation.Token);
+            var scan = await devices.ScanAsync(cancellation.Token, AppSettings.Load().DualSenseCompatibilityMode);
+            await File.WriteAllTextAsync(path, DeviceDiagnostics.Report(scan.Devices, scan.UsbInterfaces), cancellation.Token);
             return 0;
         }
         catch (Exception ex)

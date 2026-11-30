@@ -30,6 +30,7 @@ internal partial class TrayPanel : Window
     public event Action? DiagnosticsRefreshRequested;
     private Point anchor;
     private IReadOnlyList<DeviceState> currentDevices = [];
+    private IReadOnlyList<UsbInterfaceDiagnostic> currentUsbInterfaces = [];
     private AppSettings currentSettings = new();
     private string? editingDevice;
     private DeviceOption[] deviceOptions = [];
@@ -51,9 +52,11 @@ internal partial class TrayPanel : Window
         };
     }
 
-    public void Render(IReadOnlyList<DeviceState> devices, AppSettings settings, bool scanned)
+    public void Render(IReadOnlyList<DeviceState> devices, IReadOnlyList<UsbInterfaceDiagnostic> usbInterfaces,
+        AppSettings settings, bool scanned)
     {
         currentDevices = devices;
+        currentUsbInterfaces = usbInterfaces;
         currentSettings = settings;
         var rows = devices.Where(device => (device.HasCurrentReading || device.IsLastReading) && device.Device.Kind != DeviceKind.Other)
             .OrderByDescending(device => device.HasCurrentReading)
@@ -68,13 +71,18 @@ internal partial class TrayPanel : Window
         Empty.Text = scanned ? "Нет показаний заряда." : "Поиск подключённых устройств…";
 
         var diagnostics = devices.Where(device => device.Connected)
-            .Select(state => new DiagnosticRow(state.Device.Id, state.Device.Name, state.Device.Transport,
+            .Select(state => new DiagnosticRow(state.Device.Id, state.Device.Name,
+                state.Device.BatterySource is string source ? $"{state.Device.Transport} · {source}" : state.Device.Transport,
                 state.HasCurrentReading ? state.Charge : "Показания заряда не получены",
                 state.Device.Kind == DeviceKind.Other, state.Device.Kind != DeviceKind.Other && state.Device.HasStableIdentity))
             .ToArray();
         if (DiagnosticDevices.ItemsSource is not DiagnosticRow[] currentDiagnostics || !currentDiagnostics.SequenceEqual(diagnostics))
             DiagnosticDevices.ItemsSource = diagnostics;
-        DiagnosticsEmpty.Visibility = diagnostics.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (UsbDiagnosticInterfaces.ItemsSource is not IReadOnlyList<UsbInterfaceDiagnostic> currentUsb
+            || !currentUsb.SequenceEqual(usbInterfaces))
+            UsbDiagnosticInterfaces.ItemsSource = usbInterfaces;
+        UsbDiagnostics.Visibility = usbInterfaces.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DiagnosticsEmpty.Visibility = diagnostics.Length == 0 && usbInterfaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsEmpty.Text = scanned ? "Подключённые периферийные устройства не найдены." : "Поиск подключённых устройств…";
         CopyDiagnostics.IsEnabled = scanned;
 
@@ -89,6 +97,8 @@ internal partial class TrayPanel : Window
         }
         foreach (var option in deviceOptions)
             option.Enabled = settings.IsTaskbarDeviceEnabled(option.Id);
+        if (SettingsView.Visibility == Visibility.Visible)
+            UpdateIndicatorPreview();
     }
 
     public void SetOptions(AppSettings settings)
@@ -100,13 +110,48 @@ internal partial class TrayPanel : Window
         TaskbarShowValues.IsChecked = settings.TaskbarShowValues;
         TaskbarOnlyWithCharge.IsChecked = settings.TaskbarOnlyWithCharge;
         TaskbarOnePerKind.IsChecked = settings.TaskbarOnePerKind;
+        DualSenseCompatibility.IsChecked = settings.DualSenseCompatibilityMode;
         HeadsetOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Headset);
         MouseOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Mouse);
         KeyboardOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Keyboard);
         GamepadOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Gamepad);
         TaskbarLowCharge.Value = settings.TaskbarLowCharge;
         ResetIndicatorPosition.IsEnabled = settings.TaskbarPosition is not null;
+        SetMonitorOptions(settings.TaskbarMonitor);
         settingOptions = false;
+    }
+
+    private void SetMonitorOptions(string? selected)
+    {
+        var monitors = Forms.Screen.AllScreens.Select(screen =>
+        {
+            string name = screen.DeviceName;
+            string label = name.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase)
+                ? $"Экран {name[11..]}" : name;
+            string primary = screen.Primary ? " · основной" : "";
+            return new MonitorOption(name, $"{label} · {screen.Bounds.Width} × {screen.Bounds.Height}{primary}");
+        }).OrderBy(option => option.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        monitors.Insert(0, new MonitorOption(null, "Автоматически"));
+        if (selected is not null && monitors.All(option => !string.Equals(option.Name, selected, StringComparison.OrdinalIgnoreCase)))
+            monitors.Add(new MonitorOption(selected, "Выбранный экран отключён"));
+        if (TaskbarMonitor.ItemsSource is not List<MonitorOption> current || !current.SequenceEqual(monitors))
+            TaskbarMonitor.ItemsSource = monitors;
+        TaskbarMonitor.SelectedIndex = monitors.FindIndex(option =>
+            string.Equals(option.Name, selected, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public void RefreshMonitorOptions()
+    {
+        settingOptions = true;
+        SetMonitorOptions(currentSettings.TaskbarMonitor);
+        settingOptions = false;
+    }
+
+    private void UpdateIndicatorPreview()
+    {
+        bool hasPreview = TaskbarIndicators.RenderPreview(IndicatorPreview, currentDevices, currentSettings);
+        PreviewScroller.Visibility = hasPreview ? Visibility.Visible : Visibility.Collapsed;
+        PreviewEmpty.Visibility = hasPreview ? Visibility.Collapsed : Visibility.Visible;
     }
 
     public void ShowGuide() => Guide.Visibility = Visibility.Visible;
@@ -224,6 +269,11 @@ internal partial class TrayPanel : Window
         SettingsTab.Tag = view == PanelView.Settings ? "Selected" : null;
         DevicesTab.Tag = view == PanelView.Devices ? "Selected" : null;
         DiagnosticsTab.Tag = view == PanelView.Diagnostics ? "Selected" : null;
+        if (view == PanelView.Settings)
+        {
+            RefreshMonitorOptions();
+            UpdateIndicatorPreview();
+        }
     }
 
     private void ShowDevices(object sender, RoutedEventArgs args) => SelectView(PanelView.Devices);
@@ -289,7 +339,8 @@ internal partial class TrayPanel : Window
     {
         try
         {
-            Clipboard.SetText(DeviceDiagnostics.Report(currentDevices.Where(device => device.Connected).Select(device => device.Device)));
+            Clipboard.SetText(DeviceDiagnostics.Report(
+                currentDevices.Where(device => device.Connected).Select(device => device.Device), currentUsbInterfaces));
             ShowNotice("Диагностика скопирована.");
         }
         catch (ExternalException)
@@ -301,6 +352,26 @@ internal partial class TrayPanel : Window
         SettingsChanged?.Invoke(settings => settings with { AutoStart = AutoStart.IsChecked == true });
     private void TaskbarIndicatorsChanged(object sender, RoutedEventArgs args) =>
         SettingsChanged?.Invoke(settings => settings with { ShowTaskbarIndicators = ShowTaskbarIndicators.IsChecked == true });
+    private void DualSenseCompatibilityChanged(object sender, RoutedEventArgs args) =>
+        SettingsChanged?.Invoke(settings => settings with { DualSenseCompatibilityMode = DualSenseCompatibility.IsChecked == true });
+
+    private void TaskbarMonitorChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (settingOptions || TaskbarMonitor.SelectedItem is not MonitorOption option)
+            return;
+        MoveIndicatorsCancelled?.Invoke();
+        SettingsChanged?.Invoke(settings =>
+        {
+            IndicatorPosition? position = settings.TaskbarPosition;
+            if (position is { Monitor: null })
+            {
+                var oldScreen = Forms.Screen.FromPoint(new Point(position.X, position.Y));
+                position = new IndicatorPosition(position.X - oldScreen.Bounds.Left, position.Y - oldScreen.Bounds.Top,
+                    oldScreen.DeviceName);
+            }
+            return settings with { TaskbarMonitor = option.Name, TaskbarPosition = position };
+        });
+    }
     private void TaskbarOptionsChanged(object sender, RoutedEventArgs args) => SettingsChanged?.Invoke(settings => settings with
     {
         TaskbarShowOverFullscreen = TaskbarShowOverFullscreen.IsChecked == true,
@@ -361,6 +432,7 @@ internal partial class TrayPanel : Window
     }
 
     private sealed record DiagnosticRow(string Id, string Name, string Transport, string Charge, bool Unclassified, bool CanConfigure);
+    private sealed record MonitorOption(string? Name, string Label);
 
     private sealed class DeviceOption((string Id, string Name, string Transport) device) : INotifyPropertyChanged
     {

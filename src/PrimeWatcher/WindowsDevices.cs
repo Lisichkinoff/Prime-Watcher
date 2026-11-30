@@ -24,6 +24,8 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
     private const string MinorClassProperty = "System.Devices.Aep.Bluetooth.Cod.Minor";
     private const string BusNameProperty = "System.Devices.BusReportedDeviceDesc";
     private const string InstanceProperty = "System.Devices.DeviceInstanceId";
+    private const string HidUsagePage = "System.DeviceInterface.Hid.UsagePage";
+    private const string HidUsageId = "System.DeviceInterface.Hid.UsageId";
     private static readonly string[] WirelessNames = ["wireless", "bluetooth", "2.4g", "2.4 g", "2,4 г", "usb receiver", "беспровод"];
     private static readonly string[] HeadsetNames = ["headset", "headphone", "earbud", "наушник", "гарнитур"];
     private static readonly string[] InterfaceProperties = [ContainerProperty, BatteryProperty, BusNameProperty, InstanceProperty];
@@ -71,7 +73,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         }
     }
 
-    public async Task<IReadOnlyList<DeviceSample>> ScanAsync(CancellationToken cancellation)
+    public async Task<DeviceScan> ScanAsync(CancellationToken cancellation, bool dualSenseCompatibility)
     {
         var interfaceTasks = gamepadSelectors.Select(selector => ReadInterfacesAsync(DeviceKind.Gamepad, selector, cancellation))
             .Concat(audioSelectors.Select(selector => ReadInterfacesAsync(null, selector, cancellation)))
@@ -126,17 +128,26 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             }
 
             var readings = reader is null ? [] : await reader.ReadAsync(cancellation);
+            string? source = readings.Count > 0 ? "Bluetooth LE Battery Service" : null;
             if (readings.Count == 0)
             {
                 readings = PercentReading(nodes.Select(node => ReadPercent(node.Info)).Concat(related.Select(item => item.Percent)));
                 if (readings.Count == 0 && ids.Length > 0)
                     readings = PercentReading([ReadPercent(await GetContainerAsync(ids[0], cancellation))]);
+                if (readings.Count > 0)
+                    source = "Windows device property";
             }
-            readings = await ReadDualSenseFallbackAsync(readings, dualSense, cancellation);
+            if (readings.Count == 0 && dualSense is not null
+                && await dualSense.ReadAsync(dualSenseCompatibility, cancellation) is { } reading)
+            {
+                readings = [reading];
+                source = "DualSense Bluetooth HID";
+            }
             string name = dualSense?.Name
                 ?? nodes.Select(node => node.Info.Name).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))
                 ?? KindName(kind);
-            return (new DeviceSample(group.Key, name, kind, "Bluetooth", readings, Wireless: true), xinputAlias);
+            return (new DeviceSample(group.Key, name, kind, "Bluetooth", readings, Wireless: true, BatterySource: source),
+                xinputAlias);
         }).ToArray();
 
         var bluetoothResults = await Task.WhenAll(bluetoothTasks);
@@ -170,14 +181,20 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 continue;
 
             var readings = PercentReading(group.Select(item => item.Percent).Append(ReadPercent(container)));
-            readings = await ReadDualSenseFallbackAsync(readings, chosen.DualSense, cancellation);
+            string? source = readings.Count > 0 ? "Windows device property" : null;
+            if (readings.Count == 0 && chosen.DualSense is { } dualSense
+                && await dualSense.ReadAsync(dualSenseCompatibility, cancellation) is { } reading)
+            {
+                readings = [reading];
+                source = dualSense.IsBluetooth ? "DualSense Bluetooth HID" : "DualSense USB HID";
+            }
             bool bluetooth = chosen.DualSense?.IsBluetooth == true
                 || group.Any(item => item.Instance.Contains("BTH", StringComparison.OrdinalIgnoreCase));
             bool wireless = bluetooth || readings.Count > 0 || LooksWireless(name) || LooksWireless(container?.Name)
                 || group.Any(item => item.Wireless || LooksWireless(item.Name));
             string transport = bluetooth ? "Bluetooth" : chosen.DualSense is not null ? "USB"
                 : ReceiverBatteries.IsViaKeyboardReceiver(chosen.Instance) || IsRogDeltaII(name) ? "USB 2,4 ГГц" : "HID / Windows";
-            var sample = new DeviceSample(group.Key, name, chosen.Kind, transport, readings, wireless);
+            var sample = new DeviceSample(group.Key, name, chosen.Kind, transport, readings, wireless, source);
             if (chosen.IsXInput && xinput.Length > 0)
                 matchedControllers.Add(sample);
             else
@@ -189,7 +206,11 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         if (matchedControllers.Count == 1 && xinput.Length == 1)
         {
             DeviceSample controller = matchedControllers[0];
-            samples.Add(controller.Readings.Count > 0 ? controller : controller with { Readings = xinput[0].Readings });
+            samples.Add(controller.Readings.Count > 0 ? controller : controller with
+            {
+                Readings = xinput[0].Readings,
+                BatterySource = xinput[0].BatterySource
+            });
         }
         else if (matchedControllers.Count == 0)
         {
@@ -203,26 +224,41 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                     DeviceKind.Gamepad, "XInput", []));
         }
 
-        return samples;
-    }
-
-    private static async Task<IReadOnlyList<BatteryReading>> ReadDualSenseFallbackAsync(
-        IReadOnlyList<BatteryReading> readings, DualSenseBattery? dualSense, CancellationToken cancellation)
-    {
-        if (readings.Count == 0 && dualSense is not null && await dualSense.ReadAsync(cancellation) is { } reading)
-            return [reading];
-        return readings;
+        var usb = allInterfaces.Select(item => item.Usb).OfType<UsbHidInterface>()
+            .Select(item => UsbInterfaceDiagnostic.Create(item, receivers.Probes.GetValueOrDefault(item.Path)))
+            .Distinct().OrderBy(item => item.Vid).ThenBy(item => item.Pid)
+            .ThenBy(item => item.InterfaceNumber).ThenBy(item => item.UsagePage).ThenBy(item => item.Usage).ToArray();
+        return new DeviceScan(samples, usb);
     }
 
     private static async Task<InterfaceDevice[]> ReadInterfacesAsync(DeviceKind? kind, string selector, CancellationToken cancellation)
     {
-        string[] properties = kind is null ? [.. InterfaceProperties, AudioFormFactor] : InterfaceProperties;
+        string[] properties = kind switch
+        {
+            null => [.. InterfaceProperties, AudioFormFactor],
+            DeviceKind.Other => [.. InterfaceProperties, HidUsagePage, HidUsageId],
+            _ => InterfaceProperties
+        };
         var items = await FindAsync(selector, properties, DeviceInformationKind.DeviceInterface, cancellation);
-        return items.Select(info => new InterfaceDevice(kind ?? AudioKind(info), ContainerId(info),
-                ReadString(info, InstanceProperty) ?? info.Id,
-                ReadString(info, BusNameProperty) ?? info.Name, ReadPercent(info), LooksWireless(info.Name),
-                kind == DeviceKind.Gamepad ? DualSenseBattery.FromPath(info.Id) : null))
-            .ToArray();
+        if (items.Length == 0 && kind is DeviceKind.Other or DeviceKind.Gamepad)
+        {
+            // Some Windows installations reject the battery or driver-name property on HID interfaces.
+            string[] basic = kind == DeviceKind.Other
+                ? [ContainerProperty, InstanceProperty, HidUsagePage, HidUsageId]
+                : [ContainerProperty, InstanceProperty];
+            items = await FindAsync(selector, basic, DeviceInformationKind.DeviceInterface, cancellation);
+        }
+        return items.Select(info =>
+        {
+            string? instance = ReadString(info, InstanceProperty);
+            string name = ReadString(info, BusNameProperty) ?? info.Name;
+            var usb = kind == DeviceKind.Other && instance is not null
+                ? UsbHidInterface.FromInstance(info.Id, instance, name, Number(info, HidUsagePage), Number(info, HidUsageId))
+                : null;
+            return new InterfaceDevice(kind ?? AudioKind(info), ContainerId(info), instance ?? info.Id,
+                name, ReadPercent(info), LooksWireless(info.Name),
+                kind == DeviceKind.Gamepad ? DualSenseBattery.FromPath(info.Id) : null, usb);
+        }).ToArray();
     }
 
     // PKEY_AudioEndpoint_FormFactor: Headphones = 3, Headset = 5.
@@ -345,7 +381,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
     }
 
     private sealed record InterfaceDevice(DeviceKind Kind, Guid Container, string Instance, string? Name, int? Percent,
-        bool Wireless = false, DualSenseBattery? DualSense = null)
+        bool Wireless = false, DualSenseBattery? DualSense = null, UsbHidInterface? Usb = null)
     {
         public string Key => $"windows:{(Container == Guid.Empty ? Instance : Container.ToString())}:{Kind}";
         public bool IsXInput => Kind == DeviceKind.Gamepad && Instance.Contains("IG_", StringComparison.OrdinalIgnoreCase);

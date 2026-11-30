@@ -13,8 +13,9 @@ internal sealed class DeviceMonitor : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim refresh = new(0, 1);
     private readonly WindowsDevices devices;
+    private volatile bool dualSenseCompatibility;
 
-    public event Action<IReadOnlyList<DeviceState>>? Changed;
+    public event Action<IReadOnlyList<DeviceState>, IReadOnlyList<UsbInterfaceDiagnostic>>? Changed;
     public IReadOnlyList<DeviceState> SavedDevices { get; }
 
     public DeviceMonitor()
@@ -25,6 +26,12 @@ internal sealed class DeviceMonitor : IDisposable
     }
 
     public void Start() => _ = Task.Run(RunAsync);
+
+    public void SetDualSenseCompatibility(bool enabled)
+    {
+        dualSenseCompatibility = enabled;
+        RequestRefresh();
+    }
 
     public void RequestRefresh()
     {
@@ -43,10 +50,10 @@ internal sealed class DeviceMonitor : IDisposable
             {
                 try
                 {
-                    var snapshot = await devices.ScanAsync(lifetime.Token);
-                    var current = history.Update(snapshot, DateTimeOffset.Now);
+                    var snapshot = await devices.ScanAsync(lifetime.Token, dualSenseCompatibility);
+                    var current = history.Update(snapshot.Devices, DateTimeOffset.Now);
                     historyStore.Save(current);
-                    Changed?.Invoke(current);
+                    Changed?.Invoke(current, snapshot.UsbInterfaces);
                 }
                 catch (Exception ex) when (!lifetime.IsCancellationRequested)
                 {

@@ -32,6 +32,7 @@ internal sealed class TrayApplication : IDisposable
     private Icon? icon;
     private string? iconKey;
     private IReadOnlyList<DeviceState> devices;
+    private IReadOnlyList<UsbInterfaceDiagnostic> usbInterfaces = [];
     private bool scanned;
     private bool checking;
     private bool disposed;
@@ -87,23 +88,27 @@ internal sealed class TrayApplication : IDisposable
             taskbar.CancelMove();
             ChangeSettings(settings with { TaskbarPosition = null });
         };
-        panel.Deactivated += (_, _) => taskbar.CancelMove();
         panel.IsVisibleChanged += (_, _) =>
         {
             if (!panel.IsVisible)
                 taskbar.CancelMove();
         };
         taskbar.MoveModeChanged += panel.SetIndicatorMoveMode;
-        taskbar.PositionChanged += position => ChangeSettings(settings with { TaskbarPosition = position });
+        taskbar.PositionChanged += position => ChangeSettings(settings with
+        {
+            TaskbarPosition = position,
+            TaskbarMonitor = settings.TaskbarMonitor is null ? null : position.Monitor
+        });
         panel.GuideDismissed += () => ChangeSettings(settings with { TrayGuideSeen = true });
         panel.UpdateCheckRequested += CheckUpdates;
         panel.RestartRequested += ApplyUpdate;
         panel.DiagnosticsRefreshRequested += monitor.RequestRefresh;
-        monitor.Changed += snapshot => application.Dispatcher.BeginInvoke(() =>
+        monitor.Changed += (snapshot, usb) => application.Dispatcher.BeginInvoke(() =>
         {
             if (disposed || application.Dispatcher.HasShutdownStarted)
                 return;
             devices = snapshot;
+            usbInterfaces = usb;
             scanned = true;
             Render();
         });
@@ -112,6 +117,7 @@ internal sealed class TrayApplication : IDisposable
 
     public void Start()
     {
+        monitor.SetDualSenseCompatibility(settings.DualSenseCompatibilityMode);
         panel.SetOptions(settings);
         string version = updates.CurrentVersion?.ToString()
             ?? typeof(TrayApplication).Assembly.GetName().Version?.ToString(3) ?? "—";
@@ -162,6 +168,8 @@ internal sealed class TrayApplication : IDisposable
                 AppSettings.RegisterAutoStart(next.AutoStart);
             next.Save();
             settings = next;
+            if (settings.DualSenseCompatibilityMode != previous.DualSenseCompatibilityMode)
+                monitor.SetDualSenseCompatibility(settings.DualSenseCompatibilityMode);
         }
         catch (Exception ex)
         {
@@ -179,7 +187,7 @@ internal sealed class TrayApplication : IDisposable
 
     private void Render()
     {
-        panel.Render(devices, settings, scanned);
+        panel.Render(devices, usbInterfaces, settings, scanned);
         taskbar.Render(devices, settings);
         try { RenderTrayIcon(); }
         catch (Exception ex) when (ex is ExternalException or Win32Exception or ArgumentException or InvalidOperationException)
@@ -334,6 +342,8 @@ internal sealed class TrayApplication : IDisposable
     {
         if (message == 0x0219) // WM_DEVICECHANGE
             monitor.RequestRefresh();
+        else if (message == 0x007E) // WM_DISPLAYCHANGE
+            application.Dispatcher.BeginInvoke(panel.RefreshMonitorOptions);
         return IntPtr.Zero;
     }
 

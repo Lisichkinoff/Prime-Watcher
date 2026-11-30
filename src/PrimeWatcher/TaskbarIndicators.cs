@@ -20,7 +20,7 @@ namespace PrimeWatcher;
 
 internal sealed class TaskbarIndicators : Window
 {
-    private const double ValueItemWidth = 66;
+    private const double ValueItemWidth = 72;
     private const double IconItemWidth = 30;
     private const double RowHeight = 30;
     private const int NoSize = 0x0001;
@@ -44,8 +44,10 @@ internal sealed class TaskbarIndicators : Window
     };
     private static readonly Brush LightLowCharge = FrozenBrush(0xA7, 0x19, 0x2B);
     private static readonly Brush DarkLowCharge = FrozenBrush(0xFF, 0x68, 0x6D);
-    // A layered HWND needs nonzero alpha to receive input in the spaces between glyphs.
-    private static readonly Brush DragSurface = FrozenBrush(0, 0, 0, alpha: 1);
+    // The layered window needs an opaque hit surface while the strip is movable.
+    private static readonly Brush DragSurface = FrozenBrush(0x32, 0x2A, 0x46);
+    private static readonly Brush DarkCharging = FrozenBrush(0x82, 0xE4, 0xAA);
+    private static readonly Brush LightCharging = FrozenBrush(0x0C, 0x69, 0x36);
     private static readonly Effect DarkOutline = IconShadow(Colors.Black);
     private static readonly Effect LightOutline = IconShadow(Colors.White);
 
@@ -66,6 +68,7 @@ internal sealed class TaskbarIndicators : Window
     private Indicator[] shown = [];
     private TaskbarLayout? placed;
     private IndicatorPosition? floatingPosition;
+    private string? selectedMonitor;
     private ScreenPoint? pressPoint;
     private ScreenPoint dragOffset;
     private IntPtr lastForeground;
@@ -77,6 +80,7 @@ internal sealed class TaskbarIndicators : Window
     private bool highContrast;
     private bool renderedLight;
     private bool renderedFloating;
+    private double renderedWidth;
     private bool dragging;
     private double itemWidth = ValueItemWidth;
     private int unavailableReads;
@@ -95,17 +99,9 @@ internal sealed class TaskbarIndicators : Window
         UseLayoutRounding = true;
         Title = "Prime Watcher · Индикаторы заряда";
         Content = row;
-        row.MouseLeftButtonDown += BeginDrag;
-        row.MouseLeftButtonUp += (_, args) =>
-        {
-            if (!MoveMode)
-                return;
-            TrackDrag(released: true, MouseMessagePosition());
-            args.Handled = true;
-        };
         layoutTimer.Tick += (_, _) => _ = RefreshAsync();
-        orderChanged = (_, _, _, _, _, _, _) => KeepAboveShell();
-        orderTimer.Tick += (_, _) => KeepAboveShell();
+        orderChanged = (_, _, _, _, _, _, _) => KeepWindowAbove();
+        orderTimer.Tick += (_, _) => KeepWindowAbove();
         dragTimer.Tick += (_, _) =>
         {
             // The strip does not activate, so Windows can stop delivering mouse events outside it.
@@ -120,9 +116,18 @@ internal sealed class TaskbarIndicators : Window
 
     public bool StartMove()
     {
-        if (closed || !IsWindowVisible(ActiveHandle))
+        if (closed || !enabled || indicators.Length == 0)
             return false;
+        bool wasVisible = GetWindowRect(ActiveHandle, out var bounds) && IsWindowVisible(ActiveHandle);
         SetMoveMode(true);
+        if (!wasVisible)
+        {
+            PlaceNearTaskbar(ResolveScreen());
+            return true;
+        }
+        RemoveDock();
+        ShowAt(bounds.Left, bounds.Top, bounds.Width, bounds.Height, TaskbarLayout.FindTaskbar(Forms.Screen.FromPoint(
+            new ScreenPoint(bounds.Left, bounds.Top))));
         return true;
     }
 
@@ -130,10 +135,8 @@ internal sealed class TaskbarIndicators : Window
     {
         if (!MoveMode)
             return;
-        bool restore = dragging;
         SetMoveMode(false);
-        if (restore)
-            _ = RefreshAsync();
+        _ = RefreshAsync();
     }
 
     private IntPtr ActiveHandle => dock is { IsDisposed: false } ? dock.Handle : handle;
@@ -143,7 +146,7 @@ internal sealed class TaskbarIndicators : Window
         if (MoveMode == active)
             return;
         MoveMode = active;
-        row.Background = active ? DragSurface : null;
+        row.Background = active ? SystemParameters.HighContrast ? SystemColors.WindowBrush : DragSurface : null;
         row.IsHitTestVisible = active;
         row.Cursor = active ? Cursors.SizeAll : null;
         UpdateInputStyle(ActiveHandle);
@@ -153,6 +156,8 @@ internal sealed class TaskbarIndicators : Window
             dragging = false;
             dragTimer.Stop();
         }
+        if (!RenderRow(shown.Length, renderedLight, renderedFloating, force: true))
+            shown = [];
         MoveModeChanged?.Invoke(active);
     }
 
@@ -171,19 +176,9 @@ internal sealed class TaskbarIndicators : Window
         enabled = settings.ShowTaskbarIndicators;
         showOverFullscreen = settings.TaskbarShowOverFullscreen;
         floatingPosition = settings.TaskbarPosition;
+        selectedMonitor = settings.TaskbarMonitor;
         itemWidth = settings.TaskbarShowValues ? ValueItemWidth : IconItemWidth;
-        indicators = settings.GetTaskbarDevices(devices)
-            .Select(device =>
-            {
-                var appearance = TrayIcon.Appearance(device);
-                bool selected = string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
-                string? value = !settings.TaskbarShowValues ? null : appearance.Percent is int percent ? $"{percent}%"
-                    : appearance.Level is BatteryLevel level ? LevelSymbol(level) : "—";
-                bool low = TrayIcon.IsLowCharge(appearance.Percent, appearance.Level, settings.LowChargeFor(device.Device));
-                return new Indicator(device.Device.Kind, value,
-                    $"{settings.DeviceName(device.Device)} · {device.Charge} · {device.Detail}",
-                    selected, device.IsLastReading, low, device.IsCharging);
-            }).ToArray();
+        indicators = GetIndicators(devices, settings);
 
         if (!enabled || indicators.Length == 0)
         {
@@ -206,18 +201,24 @@ internal sealed class TaskbarIndicators : Window
 
     private async Task RefreshAsync()
     {
-        if (closed || !enabled || indicators.Length == 0 || dragging)
+        if (closed || !enabled || indicators.Length == 0 || MoveMode)
             return;
         try
         {
+            Forms.Screen screen = ResolveScreen();
+            IntPtr shellTaskbar = TaskbarLayout.FindTaskbar(screen);
             if (floatingPosition is { } position)
             {
-                PlaceFloating(position);
+                int x = position.Monitor is null ? position.X : screen.Bounds.Left + position.X;
+                int y = position.Monitor is null ? position.Y : screen.Bounds.Top + position.Y;
+                PlaceFloating(x, y, screen);
                 return;
             }
+            if (HideForFullscreen(screen))
+                return;
             if (placed is { } layout)
             {
-                if (layout.Taskbar == TaskbarLayout.FindTaskbar())
+                if (layout.Taskbar == shellTaskbar)
                 {
                     Place(layout);
                     if (placed is not null && StartOrSearchWindow() != IntPtr.Zero)
@@ -233,8 +234,9 @@ internal sealed class TaskbarIndicators : Window
             checking = true;
             try
             {
-                var result = await Task.Run(TaskbarLayout.Read);
-                ApplyLayout(result.Layout, result.Unavailable);
+                var result = await Task.Run(() => TaskbarLayout.Read(shellTaskbar));
+                if (screen.Equals(ResolveScreen()) && shellTaskbar == TaskbarLayout.FindTaskbar(screen))
+                    ApplyLayout(result.Layout, result.Unavailable, screen);
             }
             finally
             {
@@ -247,9 +249,25 @@ internal sealed class TaskbarIndicators : Window
         }
     }
 
-    private void ApplyLayout(TaskbarLayout? layout, bool unavailable)
+    private Forms.Screen ResolveScreen()
     {
-        if (closed || !enabled || indicators.Length == 0 || floatingPosition is not null || dragging)
+        string? name = selectedMonitor ?? floatingPosition?.Monitor;
+        if (name is not null)
+        {
+            var screen = Forms.Screen.AllScreens.FirstOrDefault(item =>
+                string.Equals(item.DeviceName, name, StringComparison.OrdinalIgnoreCase));
+            if (screen is not null)
+                return screen;
+        }
+        if (name is null && floatingPosition is { } oldPosition)
+            return Forms.Screen.FromPoint(new ScreenPoint(oldPosition.X, oldPosition.Y));
+        return Forms.Screen.PrimaryScreen ?? Forms.Screen.FromPoint(ScreenPoint.Empty);
+    }
+
+    private void ApplyLayout(TaskbarLayout? layout, bool unavailable, Forms.Screen screen)
+    {
+        if (closed || !enabled || indicators.Length == 0 || floatingPosition is not null || MoveMode
+            || HideForFullscreen(screen))
             return;
         if (placed is not null && StartOrSearchWindow() != IntPtr.Zero)
             return;
@@ -258,7 +276,11 @@ internal sealed class TaskbarIndicators : Window
             unavailableReads = 0;
             Place(layout);
         }
-        else if (!unavailable || ++unavailableReads >= 3)
+        else if (!screen.Primary || (showOverFullscreen && TaskbarLayout.IsFullscreen(screen)))
+        {
+            PlaceNearTaskbar(screen);
+        }
+        else if (!unavailable || placed is null || ++unavailableReads >= 3)
         {
             ClearPlacement();
         }
@@ -284,7 +306,10 @@ internal sealed class TaskbarIndicators : Window
         int capacity = Math.Max(0, (layout.Right - layout.Left) / perItem);
         if (!RenderRow(capacity, layout.Light, floating: false))
         {
-            ClearPlacement();
+            if (!screen.Primary || (showOverFullscreen && TaskbarLayout.IsFullscreen(screen)))
+                PlaceNearTaskbar(screen);
+            else
+                ClearPlacement();
             return;
         }
 
@@ -293,12 +318,13 @@ internal sealed class TaskbarIndicators : Window
         int x = layout.Right - width;
         int y = layout.Top + (layout.Height - height) / 2;
         placed = layout;
-        if (TryDock(layout.Taskbar, x, y, width, height))
+        if (!showOverFullscreen && TryDock(layout.Taskbar, x, y, width, height))
         {
             if (orderTimer.IsEnabled)
                 StopTrackingOrder();
             return;
         }
+        RemoveDock();
         ShowAt(x, y, width, height, layout.Taskbar);
     }
 
@@ -372,18 +398,23 @@ internal sealed class TaskbarIndicators : Window
         return new IntPtr(3); // MA_NOACTIVATE
     }
 
-    private void PlaceFloating(IndicatorPosition position, Forms.Screen? screen = null)
+    private void PlaceNearTaskbar(Forms.Screen screen)
     {
-        screen ??= Forms.Screen.FromPoint(new ScreenPoint(position.X, position.Y));
-        if (!dragging && HideForFullscreen(screen))
+        var area = screen.WorkingArea;
+        PlaceFloating(area.Right, area.Bottom, screen, anchor: true);
+    }
+
+    private void PlaceFloating(int x, int y, Forms.Screen screen, bool anchor = false)
+    {
+        if (!MoveMode && HideForFullscreen(screen))
             return;
 
         placed = null;
         unavailableReads = 0;
         RemoveDock();
         var bounds = screen.Bounds;
-        int x = Math.Clamp(position.X, bounds.Left, bounds.Right - 1);
-        int y = Math.Clamp(position.Y, bounds.Top, bounds.Bottom - 1);
+        x = Math.Clamp(x, bounds.Left, bounds.Right - 1);
+        y = Math.Clamp(y, bounds.Top, bounds.Bottom - 1);
         new WindowInteropHelper(this).EnsureHandle();
         // Move to the new monitor before measuring. The HWND then reports that monitor's DPI.
         if (!screen.Equals(Forms.Screen.FromHandle(handle)))
@@ -395,34 +426,35 @@ internal sealed class TaskbarIndicators : Window
 
         int width = PixelWidth(scale);
         int height = PixelHeight(scale);
+        if (anchor)
+        {
+            int margin = (int)Math.Ceiling(8 * scale);
+            x -= width + margin;
+            y -= height + margin;
+        }
         x = Math.Clamp(x, bounds.Left, Math.Max(bounds.Left, bounds.Right - width));
         y = Math.Clamp(y, bounds.Top, Math.Max(bounds.Top, bounds.Bottom - height));
-        ShowAt(x, y, width, height, TaskbarLayout.FindTaskbar());
+        ShowAt(x, y, width, height, TaskbarLayout.FindTaskbar(screen));
     }
 
     private int PixelWidth(double scale) => (int)Math.Ceiling(itemWidth * shown.Length * scale);
     private static int PixelHeight(double scale) => (int)Math.Ceiling(RowHeight * scale);
 
-    private bool RenderRow(int capacity, bool light, bool floating)
+    private bool RenderRow(int capacity, bool light, bool floating, bool force = false)
     {
-        Indicator[] visible = indicators.OrderByDescending(item => item.Selected).ThenBy(item => item.Kind)
-            .ThenBy(item => item.LastReading).Take(capacity).OrderBy(item => item.Kind).ToArray();
+        Indicator[] visible = VisibleIndicators(indicators, capacity);
         if (visible.Length == 0)
             return false;
 
         bool contrastChanged = highContrast != SystemParameters.HighContrast;
         highContrast = SystemParameters.HighContrast;
-        if (renderedLight != light || renderedFloating != floating || contrastChanged || !shown.SequenceEqual(visible))
+        if (force || renderedWidth != itemWidth || renderedLight != light || renderedFloating != floating
+            || contrastChanged || !shown.SequenceEqual(visible))
         {
             renderedLight = light;
             renderedFloating = floating;
-            var foreground = highContrast ? SystemColors.WindowTextBrush : light ? Brushes.Black : Brushes.White;
-            bool lightSurface = highContrast ? SystemColors.WindowColor.G > 127 : light;
-            var lowCharge = lightSurface ? LightLowCharge : DarkLowCharge;
-            row.Effect = floating ? lightSurface ? LightOutline : DarkOutline : null;
-            row.Children.Clear();
-            foreach (var indicator in visible)
-                row.Children.Add(CreateItem(indicator, indicator.Low ? lowCharge : foreground, itemWidth));
+            renderedWidth = itemWidth;
+            DrawRow(row, visible, itemWidth, light, floating, MoveMode);
             shown = visible;
         }
         return true;
@@ -433,9 +465,9 @@ internal sealed class TaskbarIndicators : Window
         new WindowInteropHelper(this).EnsureHandle();
         if (!IsVisible)
         {
-            SetWindowPos(handle, TopmostWindow, x, y, width, height, NoActivate);
             Show();
             UpdateInputStyle(handle);
+            SetWindowPos(handle, TopmostWindow, x, y, width, height, NoActivate);
         }
         if (!GetWindowRect(handle, out var current) || current.Left != x || current.Top != y
             || current.Width != width || current.Height != height)
@@ -443,15 +475,29 @@ internal sealed class TaskbarIndicators : Window
         TrackWindowOrder(shellTaskbar);
     }
 
-    private void BeginDrag(object sender, MouseButtonEventArgs args)
+    private IntPtr StripWindowMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (!MoveMode || !GetWindowRect(ActiveHandle, out var bounds))
-            return;
-        var cursor = MouseMessagePosition();
-        pressPoint = cursor;
-        dragOffset = new ScreenPoint(cursor.X - bounds.Left, cursor.Y - bounds.Top);
-        dragTimer.Start();
-        args.Handled = true;
+        if (message == 0x0021) // WM_MOUSEACTIVATE
+        {
+            handled = true;
+            return new IntPtr(3); // MA_NOACTIVATE
+        }
+        if (!MoveMode)
+            return IntPtr.Zero;
+        if (message == 0x0201 && GetWindowRect(window, out var bounds)) // WM_LBUTTONDOWN
+        {
+            var cursor = MouseMessagePosition(window, lParam);
+            pressPoint = cursor;
+            dragOffset = new ScreenPoint(cursor.X - bounds.Left, cursor.Y - bounds.Top);
+            dragTimer.Start();
+            handled = true;
+        }
+        else if (message == 0x0202) // WM_LBUTTONUP
+        {
+            TrackDrag(released: true, MouseMessagePosition(window, lParam));
+            handled = true;
+        }
+        return IntPtr.Zero;
     }
 
     private void TrackDrag(bool released, ScreenPoint? releasePoint = null)
@@ -459,12 +505,13 @@ internal sealed class TaskbarIndicators : Window
         if (pressPoint is not { } pressed)
             return;
         var cursor = releasePoint ?? Forms.Cursor.Position;
+        var screen = Forms.Screen.FromPoint(cursor);
         var dragSize = Forms.SystemInformation.DragSize;
         if (dragging || Math.Abs(cursor.X - pressed.X) >= dragSize.Width / 2
             || Math.Abs(cursor.Y - pressed.Y) >= dragSize.Height / 2)
         {
             dragging = true;
-            PlaceFloating(new IndicatorPosition(cursor.X - dragOffset.X, cursor.Y - dragOffset.Y), Forms.Screen.FromPoint(cursor));
+            PlaceFloating(cursor.X - dragOffset.X, cursor.Y - dragOffset.Y, screen);
         }
         if (!released)
             return;
@@ -476,16 +523,18 @@ internal sealed class TaskbarIndicators : Window
         {
             SetMoveMode(false);
             if (GetWindowRect(handle, out var bounds))
-                PositionChanged?.Invoke(new IndicatorPosition(bounds.Left, bounds.Top));
+                PositionChanged?.Invoke(new IndicatorPosition(bounds.Left - screen.Bounds.Left,
+                    bounds.Top - screen.Bounds.Top, screen.DeviceName));
             else
                 _ = RefreshAsync();
         }
     }
 
-    private static ScreenPoint MouseMessagePosition()
+    private static ScreenPoint MouseMessagePosition(IntPtr window, IntPtr lParam)
     {
-        uint position = GetMessagePos();
-        return new ScreenPoint(unchecked((short)position), unchecked((short)(position >> 16)));
+        long position = lParam.ToInt64();
+        var point = new ScreenPoint(unchecked((short)position), unchecked((short)(position >> 16)));
+        return ClientToScreen(window, ref point) ? point : Forms.Cursor.Position;
     }
 
     private void TrackWindowOrder(IntPtr shellTaskbar)
@@ -502,7 +551,7 @@ internal sealed class TaskbarIndicators : Window
                 0, 0, SkipOwnProcess);
             orderTimer.Start();
         }
-        KeepAboveShell();
+        KeepWindowAbove();
     }
 
     private IntPtr StartOrSearchWindow()
@@ -524,13 +573,15 @@ internal sealed class TaskbarIndicators : Window
         return true;
     }
 
-    private void KeepAboveShell()
+    private void KeepWindowAbove()
     {
         // Explorer raises its own topmost window on interaction. Layout queries run separately
         // so an accessibility query cannot delay restoring the indicator's window order.
         if (closed || !IsVisible)
             return;
-        if (TaskbarLayout.IsAbove(taskbar, handle) || TaskbarLayout.IsAbove(StartOrSearchWindow(), handle))
+        if (TaskbarLayout.IsAbove(taskbar, handle) || TaskbarLayout.IsAbove(StartOrSearchWindow(), handle)
+            || (showOverFullscreen && TaskbarLayout.IsCoveredByOtherWindow(handle))
+            || (MoveMode && TaskbarLayout.IsAbove(TaskbarLayout.GetForegroundWindow(), handle)))
             SetWindowPos(handle, TopmostWindow, 0, 0, 0, 0, NoActivate | NoSize | NoMove);
     }
 
@@ -545,7 +596,55 @@ internal sealed class TaskbarIndicators : Window
         lastForeground = startOrSearchWindow = IntPtr.Zero;
     }
 
-    private static FrameworkElement CreateItem(Indicator indicator, Brush foreground, double width)
+    private static Indicator[] GetIndicators(IReadOnlyList<DeviceState> devices, AppSettings settings) =>
+        settings.GetTaskbarDevices(devices).Select(device =>
+        {
+            var appearance = TrayIcon.Appearance(device);
+            bool selected = string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
+            string? value = !settings.TaskbarShowValues ? null : appearance.Percent is int percent ? $"{percent}%"
+                : appearance.Level is BatteryLevel level ? LevelSymbol(level) : "—";
+            bool low = TrayIcon.IsLowCharge(appearance.Percent, appearance.Level, settings.LowChargeFor(device.Device));
+            return new Indicator(device.Device.Kind, value,
+                $"{settings.DeviceName(device.Device)} · {device.Charge} · {device.Detail}",
+                selected, device.IsLastReading, low, device.IsCharging);
+        }).ToArray();
+
+    private static Indicator[] VisibleIndicators(Indicator[] source, int capacity) =>
+        source.OrderByDescending(item => item.Selected).ThenBy(item => item.Kind).ThenBy(item => item.LastReading)
+            .Take(capacity).OrderBy(item => item.Kind).ToArray();
+
+    internal static bool RenderPreview(StackPanel preview, IReadOnlyList<DeviceState> devices, AppSettings settings)
+    {
+        var visible = VisibleIndicators(GetIndicators(devices, settings), int.MaxValue);
+        bool floating = settings.TaskbarPosition is not null;
+        bool light = !floating && TaskbarLayout.ReadLightTheme();
+        var state = new PreviewState(light, floating, SystemParameters.HighContrast, settings.TaskbarShowValues);
+        if (preview.Tag is not ValueTuple<PreviewState, Indicator[]> previous
+            || previous.Item1 != state || !previous.Item2.SequenceEqual(visible))
+        {
+            preview.Tag = (state, visible);
+            preview.Background = state.HighContrast ? SystemColors.WindowBrush : light ? Brushes.WhiteSmoke : DragSurface;
+            DrawRow(preview, visible, settings.TaskbarShowValues ? ValueItemWidth : IconItemWidth, light, floating);
+        }
+        return visible.Length > 0;
+    }
+
+    private static void DrawRow(StackPanel target, Indicator[] visible, double width, bool light, bool floating,
+        bool moving = false)
+    {
+        bool highContrast = SystemParameters.HighContrast;
+        bool lightSurface = highContrast ? SystemColors.WindowColor.G > 127 : light && !moving;
+        var foreground = highContrast ? SystemColors.WindowTextBrush : lightSurface ? Brushes.Black : Brushes.White;
+        var lowCharge = lightSurface ? LightLowCharge : DarkLowCharge;
+        var charging = highContrast ? foreground : lightSurface ? LightCharging : DarkCharging;
+        target.Effect = floating && !moving ? lightSurface ? LightOutline : DarkOutline : null;
+        target.Children.Clear();
+        foreach (var indicator in visible)
+            target.Children.Add(CreateItem(indicator, indicator.Low && !highContrast ? lowCharge : foreground,
+                charging, width));
+    }
+
+    private static FrameworkElement CreateItem(Indicator indicator, Brush foreground, Brush charging, double width)
     {
         var item = new StackPanel
         {
@@ -574,20 +673,6 @@ internal sealed class TaskbarIndicators : Window
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round
         });
-        if (indicator.Charging)
-        {
-            glyph.Children.Add(new Path
-            {
-                Data = ChargingGlyph,
-                Fill = foreground,
-                Stretch = Stretch.Uniform,
-                Width = 6,
-                Height = 9,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, -4, -3)
-            });
-        }
         item.Children.Add(glyph);
         if (indicator.Value is not null)
         {
@@ -602,6 +687,23 @@ internal sealed class TaskbarIndicators : Window
                 Opacity = indicator.LastReading ? 0.72 : 1
             });
         }
+        if (indicator.Charging)
+        {
+            var bolt = new Path
+            {
+                Data = ChargingGlyph, Fill = charging, Stretch = Stretch.Uniform, Width = 7, Height = 11,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0)
+            };
+            if (indicator.Value is null || indicator.Value.StartsWith('▱') || indicator.Value.StartsWith('▰'))
+            {
+                bolt.HorizontalAlignment = HorizontalAlignment.Right;
+                bolt.VerticalAlignment = VerticalAlignment.Bottom;
+                bolt.Margin = new Thickness(0, 0, -5, -3);
+                glyph.Children.Add(bolt);
+            }
+            else
+                item.Children.Add(bolt);
+        }
         return item;
     }
 
@@ -611,6 +713,7 @@ internal sealed class TaskbarIndicators : Window
     {
         base.OnSourceInitialized(args);
         handle = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(handle).AddHook(StripWindowMessage);
         int style = GetWindowLong(handle, -20);
         SetWindowLong(handle, -20, style | NoActivateStyle | 0x00000080);
         UpdateInputStyle(handle);
@@ -644,6 +747,7 @@ internal sealed class TaskbarIndicators : Window
     private static readonly Geometry ChargingGlyph = Geometry.Parse("M 4,0 L 0,5 3,5 2,9 6,3 3,3 Z");
     private sealed record Indicator(DeviceKind Kind, string? Value, string Description, bool Selected, bool LastReading,
         bool Low, bool Charging);
+    private sealed record PreviewState(bool Light, bool Floating, bool HighContrast, bool ShowValues);
 
     private delegate void WinEventCallback(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
         uint eventThread, uint eventTime);
@@ -684,7 +788,8 @@ internal sealed class TaskbarIndicators : Window
     private static extern short GetAsyncKeyState(int virtualKey);
 
     [DllImport("user32.dll")]
-    private static extern uint GetMessagePos();
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ClientToScreen(IntPtr window, ref ScreenPoint point);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -20,6 +20,8 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     public int TaskbarLowCharge { get; init; } = 15;
     public Dictionary<string, DeviceSettings> PerDevice { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public IndicatorPosition? TaskbarPosition { get; init; }
+    public string? TaskbarMonitor { get; init; }
+    public bool DualSenseCompatibilityMode { get; init; }
 
     public bool IsTaskbarKindEnabled(DeviceKind kind) => kind != DeviceKind.Other && !TaskbarHiddenKinds.Contains(kind);
     public bool IsTaskbarDeviceEnabled(string id) => !TaskbarHiddenDevices.Contains(id, StringComparer.OrdinalIgnoreCase);
@@ -109,5 +111,6 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     }
 }
 
-internal sealed record IndicatorPosition(int X, int Y);
+// Positions saved before monitor selection was added use absolute screen coordinates.
+internal sealed record IndicatorPosition(int X, int Y, string? Monitor = null);
 internal sealed record DeviceSettings(string? Name, int? LowCharge);

@@ -278,6 +278,25 @@
                                     Click="CopyDiagnosticsClicked" IsEnabled="False" />
                         </WrapPanel>
                         <TextBlock x:Name="DiagnosticsEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                        <Expander x:Name="UsbDiagnostics" Header="Интерфейсы USB HID" Visibility="Collapsed"
+                                  Margin="0,0,0,8">
+                            <ItemsControl x:Name="UsbDiagnosticInterfaces" Margin="0,5,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource Card}" Margin="0,0,0,5" Padding="9">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}"
+                                                           FontSize="12" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Status}" Foreground="{StaticResource Muted}"
+                                                           FontSize="12" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Expander>
                         <ItemsControl x:Name="DiagnosticDevices">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
@@ -330,6 +349,10 @@
                                     <TextBlock x:Name="IndicatorMoveHint" Visibility="Collapsed"
                                                Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
                                                AutomationProperties.LiveSetting="Polite" Margin="0,0,0,7" />
+                                    <Label Content="Монитор" Target="{Binding ElementName=TaskbarMonitor}" Padding="0,2,0,4"
+                                           Foreground="{StaticResource Muted}" />
+                                    <ComboBox x:Name="TaskbarMonitor" DisplayMemberPath="Label" Foreground="#262337"
+                                              Margin="0,0,0,8" SelectionChanged="TaskbarMonitorChanged" />
                                     <CheckBox x:Name="TaskbarShowOverFullscreen" Content="Показывать поверх полноэкранных приложений"
                                               Click="TaskbarOptionsChanged" />
                                     <CheckBox x:Name="TaskbarShowValues" Content="Показывать значения заряда рядом со значками"
@@ -352,6 +375,15 @@
                                     <Slider x:Name="TaskbarLowCharge" Minimum="0" Maximum="100" TickFrequency="1"
                                             LargeChange="5" IsSnapToTickEnabled="True" AutomationProperties.Name="Порог низкого заряда"
                                             ValueChanged="TaskbarLowChargeChanged" />
+                                    <TextBlock Text="Предпросмотр полосы" FontWeight="SemiBold"
+                                               Foreground="{StaticResource Muted}" Margin="0,10,0,3" />
+                                    <ScrollViewer x:Name="PreviewScroller" HorizontalScrollBarVisibility="Auto"
+                                                  VerticalScrollBarVisibility="Disabled">
+                                        <StackPanel x:Name="IndicatorPreview" Orientation="Horizontal"
+                                                    HorizontalAlignment="Left" />
+                                    </ScrollViewer>
+                                    <TextBlock x:Name="PreviewEmpty" Text="Нет устройств для показа."
+                                               Foreground="{StaticResource Muted}" FontSize="12" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -376,6 +408,16 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="Геймпады" Style="{StaticResource SectionHeading}" />
+                                <CheckBox x:Name="DualSenseCompatibility" Content="Режим совместимости DualSense"
+                                          Click="DualSenseCompatibilityChanged" />
+                                <TextBlock Text="Отключает запрос расширенных Bluetooth-отчётов. Для сброса уже включённого режима выключите контроллер и подключите его снова."
+                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
+                                           Margin="25,0,0,0" />
                             </StackPanel>
                         </Border>
                         <Border x:Name="UpdatesCard" Style="{StaticResource Card}">

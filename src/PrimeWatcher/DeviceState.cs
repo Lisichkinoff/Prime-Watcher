@@ -23,7 +23,7 @@ internal sealed record BatteryReading(string Label, int? Percent = null, Battery
 }
 
 internal sealed record DeviceSample(string Id, string Name, DeviceKind Kind, string Transport,
-    IReadOnlyList<BatteryReading> Readings, bool Wireless = false)
+    IReadOnlyList<BatteryReading> Readings, bool Wireless = false, string? BatterySource = null)
 {
     public string Charge => FormatCharge(Readings);
     public bool CanAppearOnTaskbar => Kind == DeviceKind.Gamepad || Wireless || Readings.Count > 0;

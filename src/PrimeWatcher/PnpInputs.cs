@@ -24,6 +24,30 @@ internal static class PnpInputs
             yield return endpoint;
     }
 
+    internal static string? UsbHardwareId(string instance)
+    {
+        if (instance.StartsWith("BTH", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (instance.StartsWith(@"USB\VID_", StringComparison.OrdinalIgnoreCase))
+            return instance;
+        if (CM_Locate_DevNode(out uint node, instance, 0) != 0)
+            return null;
+
+        var id = new StringBuilder(512);
+        while (CM_Get_Parent(out uint parent, node, 0) == 0)
+        {
+            if (CM_Get_Device_ID(parent, id, id.Capacity, 0) != 0)
+                break;
+            string parentId = id.ToString();
+            if (parentId.StartsWith("BTH", StringComparison.OrdinalIgnoreCase))
+                break;
+            if (parentId.StartsWith(@"USB\VID_", StringComparison.OrdinalIgnoreCase))
+                return parentId;
+            node = parent;
+        }
+        return null;
+    }
+
     private static IEnumerable<Endpoint> ReadClass(Guid classId, DeviceKind kind)
     {
         using var list = SetupDiGetClassDevs(in classId, null, IntPtr.Zero, flags: 2);
@@ -107,6 +131,12 @@ internal static class PnpInputs
 
     [DllImport("cfgmgr32.dll")]
     private static extern uint CM_Get_Parent(out uint parent, uint node, uint flags);
+
+    [DllImport("cfgmgr32.dll", EntryPoint = "CM_Locate_DevNodeW", CharSet = CharSet.Unicode)]
+    private static extern uint CM_Locate_DevNode(out uint node, string instance, uint flags);
+
+    [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_Device_IDW", CharSet = CharSet.Unicode)]
+    private static extern uint CM_Get_Device_ID(uint node, StringBuilder id, int length, uint flags);
 
     [DllImport("cfgmgr32.dll", EntryPoint = "CM_Get_DevNode_PropertyW")]
     private static extern uint CM_Get_DevNode_Property(uint node, in PropertyKey key,

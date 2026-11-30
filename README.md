@@ -4,13 +4,15 @@ Prime Watcher monitors the battery levels of wireless peripherals on Windows. Ba
 
 ## Battery indicators
 
-The taskbar indicators use the available space to the left of the tray. They hide when there is no room or when the taskbar is hidden. In **Settings**, turn off **Show over full-screen apps** to hide the indicators while a full-screen app is active, including borderless games that fill the screen. The option is on by default. New installations show multiple devices of the same type as space permits. You can also choose individual devices or entire device types, hide devices without a reading, limit the display to one device per type, or display icons without values.
+The taskbar indicators use the available space to the left of the tray. Select a monitor in **Settings → Battery indicators → Monitor**. When a secondary monitor has no available space next to its clock, the strip appears near the lower-right corner of its desktop. If you disconnect the selected monitor, the strip moves to the primary display and returns when the selected monitor is available again.
 
-Select **Settings → Move strip** and drag the indicators to a new position. Releasing the strip saves its location and restores click-through, so apps beneath it receive mouse input. **Settings → Return to clock** docks the strip again. The floating strip has a transparent background and shows the device icons and charge values. Icons and charge values turn red at or below the low-battery threshold set in **Settings**. Controllers that report only battery levels turn red at the low and empty levels.
+**Show over full-screen apps** keeps the strip above full-screen desktop windows, including borderless games. Turn it off to hide the strip on the display occupied by a full-screen app. Choose which devices or device types to show, whether to display readings beside icons, and whether to show one device per type. The preview in **Settings** updates as you change these options.
+
+Select **Settings → Move strip** and drag the indicators to a new position. Releasing the strip saves its location and restores click-through, so apps beneath it receive mouse input. **Settings → Return to clock** restores the default position on the selected display. A green lightning bolt marks devices actively reporting that they are charging. Icons and charge values turn red at or below the low-battery threshold set in **Settings**. Controllers that report only battery levels turn red at the low and empty levels.
 
 Prime Watcher saves the last battery reading and its timestamp for recognized devices with a stable identifier. The device list shows saved readings after a restart and replaces them when fresh data arrives. The taskbar can still show the last reading for a sleeping wireless mouse or keyboard in a muted color. A dash indicates that a battery reading is unavailable. Controllers that report a battery level display bars. For devices that report charging status, the panel shows when charging is in progress or complete.
 
-Select **Configure** on a device to set its display name and low-battery threshold. Leave either field blank to use the device name or the global threshold. The **Diagnostics** tab lists detected peripherals and their connection types, including devices without battery readings. Select **Copy diagnostics** to copy the report.
+Select **Configure** on a device to set its display name and low-battery threshold. Leave either field blank to use the device name or the global threshold. The **Diagnostics** tab shows the battery data source and a list of USB HID interfaces with VID/PID, HID usage, and receiver read results where available. **Copy diagnostics** includes those details in the JSON report and omits raw device paths.
 
 ## Installation and updates
 
@@ -30,7 +32,7 @@ The device list shows headsets, mice, keyboards, and controllers with current or
 | USB receivers | ASUS ROG Delta II, HyperX Cloud III S Wireless, VGN 2.4G Mouse (`3554:F503`), compatible Logitech HID++ 2.0 devices, and keyboards with a `36B0:3002` receiver whose firmware reports a battery percentage through VIA. Other receivers depend on the driver. |
 | XInput | Four battery levels for compatible wireless controllers. Prime Watcher shows a percentage when it is available separately through Windows or Bluetooth. |
 
-Bluetooth battery readings on DualSense require enhanced HID reports. This mode can affect games that use Windows DirectInput until the controller is turned off. [SDL enhanced reports documentation](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)
+Bluetooth battery readings on DualSense require enhanced HID reports. This mode can affect games that use Windows DirectInput until the controller is turned off. **Settings → Controllers → DualSense compatibility mode** stops Prime Watcher from enabling the enhanced reports. Bluetooth battery levels are still available when Windows supplies them or the controller already sends enhanced reports. Power-cycle the controller to clear an existing enhanced-report session. [SDL enhanced reports documentation](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)
 
 Protocol references include [Bluetooth Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAS_v1.1/out/en/index-en.html), [Logitech HID++](https://github.com/Logitech/cpg-docs/tree/master/hidpp20), [ASUS ROG Delta II HID battery reports](https://github.com/dvalfrid/rigstats/blob/main/docs/control-architecture.md#battery), [HyperX USB reports](https://github.com/Sapd/HeadsetControl/issues/486), [VGN USB reports](https://github.com/wushuai0802/myfinder-device-battery/issues/592), [VIA battery reports on the 36B0:3002 receiver](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#urx-core75-24-ghz), and [XInput battery information](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_battery_information).
 
@@ -40,15 +42,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
-./scripts/package.ps1 -Version 1.0.8
+./scripts/package.ps1 -Version 1.0.9
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.0.8/`. Put up to three short bullets in `release-notes/1.0.8.md` to show the changes in the app before applying the update. Pushing a version tag such as `v1.0.8` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.0.9/`. Put up to three short bullets in `release-notes/1.0.9.md` to show the changes in the app before applying the update. Pushing a version tag such as `v1.0.9` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.0.8\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.0.9\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

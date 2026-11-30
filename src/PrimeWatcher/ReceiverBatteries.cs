@@ -10,12 +10,15 @@ using Windows.Devices.HumanInterfaceDevice;
 
 namespace PrimeWatcher;
 
-internal sealed record ReceiverSnapshot(IReadOnlyList<DeviceSample> Devices, IReadOnlySet<Guid> HandledContainers)
+internal sealed record ReceiverSnapshot(IReadOnlyList<DeviceSample> Devices, IReadOnlySet<Guid> HandledContainers,
+    IReadOnlyDictionary<string, ReceiverProbe> Probes)
 {
     public bool Handles(Guid container, string instance) =>
         container != Guid.Empty && HandledContainers.Contains(container)
         && !instance.Contains("BTH", StringComparison.OrdinalIgnoreCase);
 }
+
+internal sealed record ReceiverProbe(string Protocol, string Result);
 
 internal static class ReceiverBatteries
 {
@@ -23,12 +26,12 @@ internal static class ReceiverBatteries
     private static readonly string[] Properties = [ContainerProperty];
     private static readonly Receiver[] Receivers =
     [
-        new(0x01C0, 1, 0x03F0, [0x02CC, 0x06BE], ReadHyperXAsync),
-        new(0xFF00, null, 0x0B05, [0x1AFA], ReadAsusDeltaIIAsync),
-        new(0xFF02, 2, 0x3554, [0xF503], ReadVgnAsync),
-        new(0xFF60, 0x61, 0x36B0, [0x3002], ReadViaKeyboardAsync),
-        new(0xFF00, 1, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync),
-        new(0xFF00, 2, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync)
+        new("HyperX", 0x01C0, 1, 0x03F0, [0x02CC, 0x06BE], ReadHyperXAsync),
+        new("ASUS ROG Delta II", 0xFF00, null, 0x0B05, [0x1AFA], ReadAsusDeltaIIAsync),
+        new("CompX", 0xFF02, 2, 0x3554, [0xF503], ReadVgnAsync),
+        new("VIA", 0xFF60, 0x61, 0x36B0, [0x3002], ReadViaKeyboardAsync),
+        new("Logitech HID++", 0xFF00, 1, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync),
+        new("Logitech HID++", 0xFF00, 2, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync)
     ];
 
     public static void Watch(Action<string, string[], DeviceInformationKind> add)
@@ -47,24 +50,36 @@ internal static class ReceiverBatteries
             ? item.Info.Id : item.Container.ToString(), StringComparer.OrdinalIgnoreCase);
         ProbeResult[] results = await Task.WhenAll(groups.Select(async group =>
         {
+            var probes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in group)
             {
+                string protocol = item.Receiver.Protocol;
                 try
                 {
                     DeviceSample[]? samples = await item.Receiver.Read(item.Info.Id, group.Key, cancellation);
+                    probes[item.Info.Id] = new ReceiverProbe(protocol,
+                        samples?.Any(sample => sample.HasBatteryReading) == true ? "ReadingReceived" : "NoReading");
                     if (samples is not null)
-                        return new ProbeResult(item.Container, samples);
+                        return new ProbeResult(item.Container, samples.Select(sample =>
+                            sample.HasBatteryReading ? sample with { BatterySource = protocol } : sample).ToArray(), probes);
                 }
                 catch (Exception ex) when (!cancellation.IsCancellationRequested)
                 {
+                    probes[item.Info.Id] = new ReceiverProbe(protocol, "ReadError");
                     Trace.WriteLine(ex);
                 }
             }
-            return new ProbeResult(Guid.Empty, []);
+            return new ProbeResult(Guid.Empty, [], probes);
         }));
+        var reportedProbes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, probe) in results.SelectMany(result => result.Probes))
+            reportedProbes.TryAdd(path, probe);
         return new ReceiverSnapshot(results.SelectMany(result => result.Samples).ToArray(),
-            results.Select(result => result.Container).Where(id => id != Guid.Empty).ToHashSet());
+            results.Select(result => result.Container).Where(id => id != Guid.Empty).ToHashSet(), reportedProbes);
     }
+
+    internal static string? ProtocolFor(ushort vendor, ushort product) =>
+        Receivers.FirstOrDefault(receiver => receiver.Vendor == vendor && receiver.Products.Contains(product))?.Protocol;
 
     private static async Task<Endpoint[]> DiscoverAsync(Receiver receiver, ushort product, CancellationToken cancellation)
     {
@@ -252,7 +267,7 @@ internal static class ReceiverBatteries
     public static bool IsViaKeyboardReceiver(string instance) =>
         instance.Contains("VID_36B0&PID_3002", StringComparison.OrdinalIgnoreCase);
 
-    private sealed record Receiver(ushort Page, ushort? Usage, ushort Vendor, ushort[] Products,
+    private sealed record Receiver(string Protocol, ushort Page, ushort? Usage, ushort Vendor, ushort[] Products,
         Func<string, string, CancellationToken, Task<DeviceSample[]?>> Read)
     {
         public string Selector(ushort product)
@@ -265,5 +280,5 @@ internal static class ReceiverBatteries
         }
     }
     private sealed record Endpoint(Receiver Receiver, DeviceInformation Info, Guid Container);
-    private sealed record ProbeResult(Guid Container, DeviceSample[] Samples);
+    private sealed record ProbeResult(Guid Container, DeviceSample[] Samples, Dictionary<string, ReceiverProbe> Probes);
 }

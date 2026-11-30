@@ -12,9 +12,10 @@ namespace PrimeWatcher;
 
 internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Right, int Height, double Scale, bool Light)
 {
-    public static (TaskbarLayout? Layout, bool Unavailable) Read()
+    private const uint PreviousWindow = 3;
+
+    public static (TaskbarLayout? Layout, bool Unavailable) Read(IntPtr taskbar)
     {
-        IntPtr taskbar = FindTaskbar();
         if (taskbar == IntPtr.Zero || !GetWindowRect(taskbar, out var bar))
             return (null, true);
         if (!IsWindowVisible(taskbar) || bar.Width <= bar.Height)
@@ -57,9 +58,21 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
         return (new TaskbarLayout(taskbar, left.Value + margin, bar.Top, tray.Left - margin, bar.Height, scale, ReadLightTheme()), false);
     }
 
-    internal static IntPtr FindTaskbar() => FindWindow("Shell_TrayWnd", null);
+    internal static IntPtr FindTaskbar(Forms.Screen screen)
+    {
+        IntPtr primary = FindWindow("Shell_TrayWnd", null);
+        if (primary != IntPtr.Zero && screen.Equals(Forms.Screen.FromHandle(primary)))
+            return primary;
+        for (IntPtr window = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_SecondaryTrayWnd", null);
+            window != IntPtr.Zero; window = FindWindowEx(IntPtr.Zero, window, "Shell_SecondaryTrayWnd", null))
+        {
+            if (screen.Equals(Forms.Screen.FromHandle(window)))
+                return window;
+        }
+        return IntPtr.Zero;
+    }
 
-    private static bool ReadLightTheme() => Registry.GetValue(
+    internal static bool ReadLightTheme() => Registry.GetValue(
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "SystemUsesLightTheme", 0) is 1;
 
@@ -122,9 +135,9 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
         var monitor = screen.Bounds;
         var className = new StringBuilder(128);
         GetClassName(window, className, className.Capacity);
-        if (className.ToString() is "WorkerW" or "Progman" or "Shell_TrayWnd")
+        if (className.ToString() is "WorkerW" or "Progman" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
             return false;
-        return DwmGetWindowAttribute(window, 9, out var rect, Marshal.SizeOf<NativeRect>()) == 0
+        return DwmGetWindowAttribute(window, 9, out NativeRect rect, Marshal.SizeOf<NativeRect>()) == 0
             && rect.Left <= monitor.Left && rect.Top <= monitor.Top
             && rect.Right >= monitor.Right && rect.Bottom >= monitor.Bottom;
     }
@@ -133,13 +146,34 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
     {
         if (window == IntPtr.Zero)
             return false;
-        const uint previousWindow = 3;
-        IntPtr previous = GetWindow(reference, previousWindow);
+        IntPtr previous = GetWindow(reference, PreviousWindow);
         for (int remaining = 128; previous != IntPtr.Zero && remaining > 0; remaining--)
         {
             if (previous == window)
                 return true;
-            previous = GetWindow(previous, previousWindow);
+            previous = GetWindow(previous, PreviousWindow);
+        }
+        return false;
+    }
+
+    internal static bool IsCoveredByOtherWindow(IntPtr reference)
+    {
+        if (!GetWindowRect(reference, out var strip))
+            return false;
+        IntPtr window = GetWindow(reference, PreviousWindow);
+        for (int remaining = 128; window != IntPtr.Zero && remaining > 0;
+            window = GetWindow(window, PreviousWindow), remaining--)
+        {
+            if (!IsWindowVisible(window) || !GetWindowRect(window, out var rect)
+                || rect.Left >= strip.Right || rect.Right <= strip.Left
+                || rect.Top >= strip.Bottom || rect.Bottom <= strip.Top)
+                continue;
+            GetWindowThreadProcessId(window, out uint processId);
+            if (processId == Environment.ProcessId)
+                continue;
+            const int cloakedAttribute = 14;
+            if (DwmGetWindowAttribute(window, cloakedAttribute, out int cloaked, sizeof(int)) != 0 || cloaked == 0)
+                return true;
         }
         return false;
     }
@@ -186,4 +220,7 @@ internal sealed record TaskbarLayout(IntPtr Taskbar, int Left, int Top, int Righ
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out NativeRect rect, int size);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 }

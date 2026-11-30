@@ -39,7 +39,8 @@ internal static class XInput
                 level = (BatteryLevel)battery.Level;
 
             yield return new DeviceSample($"xinput:{slot}", $"Геймпад XInput {slot + 1}", DeviceKind.Gamepad,
-                "XInput", level is BatteryLevel value ? [new BatteryReading("", Level: value)] : []);
+                "XInput", level is BatteryLevel value ? [new BatteryReading("", Level: value)] : [],
+                BatterySource: level.HasValue ? "XInput" : null);
         }
     }
 }
