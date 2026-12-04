@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -9,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 using Point = System.Drawing.Point;
 using Rectangle = System.Drawing.Rectangle;
@@ -64,7 +66,8 @@ internal partial class TrayPanel : Window
                 device.Detail, device.Device.Kind,
                 string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase),
                 device.Device.HasStableIdentity, device.HasCurrentReading && device.Device.Readings.Any(reading =>
-                    TrayIcon.IsLowCharge(reading.Percent, reading.Level, settings.LowChargeFor(device.Device))))).ToArray();
+                    TrayIcon.IsLowCharge(reading.Percent, reading.Level, settings.LowChargeFor(device.Device))),
+                device.IsCharging)).ToArray();
         if (Devices.ItemsSource is not Row[] current || !current.SequenceEqual(rows))
             Devices.ItemsSource = rows;
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -84,7 +87,7 @@ internal partial class TrayPanel : Window
         UsbDiagnostics.Visibility = usbInterfaces.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsEmpty.Visibility = diagnostics.Length == 0 && usbInterfaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsEmpty.Text = scanned ? "Подключённые периферийные устройства не найдены." : "Поиск подключённых устройств…";
-        CopyDiagnostics.IsEnabled = scanned;
+        SaveDiagnostics.IsEnabled = scanned;
 
         var options = devices.Where(state => state.Device.Kind != DeviceKind.Other
                 && (state.Connected && state.Device.CanAppearOnTaskbar || state.KeepLastChargeVisible))
@@ -335,17 +338,29 @@ internal partial class TrayPanel : Window
 
     private void RefreshDiagnostics(object sender, RoutedEventArgs args) => DiagnosticsRefreshRequested?.Invoke();
 
-    private void CopyDiagnosticsClicked(object sender, RoutedEventArgs args)
+    private void SaveDiagnosticsClicked(object sender, RoutedEventArgs args)
     {
+        var dialog = new SaveFileDialog
+        {
+            Title = "Сохранить диагностику Prime Watcher",
+            FileName = $"PrimeWatcher-diagnostics-{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.json",
+            Filter = "Отчёт JSON (*.json)|*.json",
+            DefaultExt = ".json"
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+
         try
         {
-            Clipboard.SetText(DeviceDiagnostics.Report(
-                currentDevices.Where(device => device.Connected).Select(device => device.Device), currentUsbInterfaces));
-            ShowNotice("Диагностика скопирована.");
+            string report = DeviceDiagnostics.Report(
+                currentDevices.Where(device => device.Connected).Select(device => device.Device), currentUsbInterfaces);
+            File.WriteAllText(dialog.FileName, report);
+            ShowNotice($"Диагностика сохранена в файл {Path.GetFileName(dialog.FileName)}.");
         }
-        catch (ExternalException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            ShowNotice("Не удалось скопировать диагностику. Попробуйте ещё раз.");
+            AppLog.Write("Сохранение диагностики", ex);
+            ShowNotice("Не удалось сохранить диагностику. Выберите другую папку или имя файла.");
         }
     }
     private void AutoStartChanged(object sender, RoutedEventArgs args) =>
@@ -424,7 +439,7 @@ internal partial class TrayPanel : Window
     }
 
     private sealed record Row(string Id, string Name, string Charge, string Detail, DeviceKind Kind, bool IsPinned,
-        bool CanConfigure, bool IsLow)
+        bool CanConfigure, bool IsLow, bool IsCharging)
     {
         public Geometry Glyph => TaskbarIndicators.DeviceGlyph(Kind);
         public string PinLabel => IsPinned ? "Открепить" : "Закрепить";

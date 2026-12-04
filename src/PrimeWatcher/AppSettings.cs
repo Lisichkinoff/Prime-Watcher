@@ -47,6 +47,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
         return TaskbarOnePerKind ? candidates.GroupBy(device => device.Device.Kind).Select(group => group
                 .OrderByDescending(device => string.Equals(device.Device.Id, PinnedDevice, StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(device => device.HasCurrentReading)
+                .ThenByDescending(device => device.IsCharging)
                 .ThenByDescending(device => device.DisplayReadings.Count > 0)
                 .ThenByDescending(device => device.Connected).First())
             : candidates;

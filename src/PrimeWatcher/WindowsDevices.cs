@@ -16,6 +16,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
     internal const string HidInterfaces = "System.Devices.InterfaceClassGuid:=\"{4D1E55B2-F16F-11CF-88CB-001111000030}\""
         + " AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True";
     private const string BatteryProperty = "System.Devices.BatteryLife";
+    private const string ChargingProperty = "System.Devices.ChargingState";
     private const string ContainerProperty = "System.Devices.ContainerId";
     private const string EndpointContainerProperty = "System.Devices.Aep.ContainerId";
     private const string AddressProperty = "System.Devices.Aep.DeviceAddress";
@@ -78,13 +79,13 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         var interfaceTasks = gamepadSelectors.Select(selector => ReadInterfacesAsync(DeviceKind.Gamepad, selector, cancellation))
             .Concat(audioSelectors.Select(selector => ReadInterfacesAsync(null, selector, cancellation)))
             .Append(ReadInterfacesAsync(DeviceKind.Other, HidInterfaces, cancellation)).ToArray();
-        Task<DeviceInformation[]> classicTask = FindAsync(classic, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation);
-        Task<DeviceInformation[]> bleTask = FindAsync(ble, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation);
+        Task<DeviceInformation[]> classicTask = FindWithChargingAsync(classic, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation);
+        Task<DeviceInformation[]> bleTask = FindWithChargingAsync(ble, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation);
         Task<ReceiverSnapshot> receiverTask = ReceiverBatteries.ReadAsync(cancellation);
 
         var allInterfaces = (await Task.WhenAll(interfaceTasks)).SelectMany(items => items)
             .Concat(PnpInputs.Read().Select(item => new InterfaceDevice(
-                item.Kind, item.Container, item.Instance, item.Name, item.Percent))).ToArray();
+                item.Kind, item.Container, item.Instance, item.Name, item.Percent, Charging: item.Charging))).ToArray();
         var knownContainers = allInterfaces.Where(item => item.Kind != DeviceKind.Other && item.Container != Guid.Empty)
             .Select(item => item.Container).ToHashSet();
         var interfaces = allInterfaces.Where(item => item.Kind != DeviceKind.Other || !knownContainers.Contains(item.Container)).ToArray();
@@ -129,13 +130,13 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
 
             var readings = reader is null ? [] : await reader.ReadAsync(cancellation);
             string? source = readings.Count > 0 ? "Bluetooth LE Battery Service" : null;
-            if (readings.Count == 0)
+            if (readings.Count == 0 || (readings.Count == 1 && readings[0].Charging == ChargingState.Unknown))
             {
-                readings = PercentReading(nodes.Select(node => ReadPercent(node.Info)).Concat(related.Select(item => item.Percent)));
-                if (readings.Count == 0 && ids.Length > 0)
-                    readings = PercentReading([ReadPercent(await GetContainerAsync(ids[0], cancellation))]);
-                if (readings.Count > 0)
-                    source = "Windows device property";
+                var windows = nodes.Select(node => ReadWindowsBattery(node.Info)).Concat(related.Select(item => item.WindowsBattery));
+                var battery = CombineWindowsReadings(windows);
+                if (ids.Length > 0 && (battery?.Percent is null || battery.Charging == ChargingState.Unknown))
+                    battery = CombineWindowsReadings(windows.Append(ReadWindowsBattery(await GetContainerAsync(ids[0], cancellation))));
+                (readings, source) = AddBatteryFallback(readings, source, battery, "Windows device property");
             }
             if (readings.Count == 0 && dualSense is not null
                 && await dualSense.ReadAsync(dualSenseCompatibility, cancellation) is { } reading)
@@ -166,13 +167,28 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 samples.Add(sample);
         }
 
-        foreach (var group in interfaces.Where(item => !consumed.Contains(item.Key)
-            && !receivers.Handles(item.Container, item.Instance)).GroupBy(item => item.Key))
+        foreach (var group in interfaces.Where(item => !consumed.Contains(item.Key))
+            .GroupBy(item => (Id: item.Key, Handled: receivers.Handles(item.Container, item.Instance))))
         {
             InterfaceDevice chosen = group.OrderByDescending(item => item.DualSense is not null)
                 .ThenByDescending(item => item.Percent.HasValue)
                 .ThenByDescending(item => item.Wireless || LooksWireless(item.Name)).First();
+            int receiverIndex = group.Key.Handled ? samples.FindIndex(sample => sample.Id == group.Key.Id && sample.Readings.Count == 1
+                && sample.Readings[0].Charging == ChargingState.Unknown) : -1;
+            if (group.Key.Handled && receiverIndex < 0)
+                continue;
+
             var container = chosen.Container == Guid.Empty ? null : await GetContainerAsync(chosen.Container, cancellation);
+            var battery = CombineWindowsReadings(group.Select(item => item.WindowsBattery).Append(ReadWindowsBattery(container)));
+            if (receiverIndex >= 0)
+            {
+                var receiver = samples[receiverIndex];
+                var (merged, mergedSource) = AddBatteryFallback(receiver.Readings, receiver.BatterySource,
+                    battery, "Windows device property");
+                samples[receiverIndex] = receiver with { Readings = merged, BatterySource = mergedSource };
+                continue;
+            }
+
             string? name = chosen.DualSense?.Name ?? chosen.Name ?? ReadString(container, BusNameProperty) ?? container?.Name;
             if (string.IsNullOrWhiteSpace(name))
                 name = KindName(chosen.Kind);
@@ -180,13 +196,13 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             if (name.Length == 0)
                 continue;
 
-            var readings = PercentReading(group.Select(item => item.Percent).Append(ReadPercent(container)));
-            string? source = readings.Count > 0 ? "Windows device property" : null;
-            if (readings.Count == 0 && chosen.DualSense is { } dualSense
+            IReadOnlyList<BatteryReading> readings = battery is null ? [] : [battery];
+            string? source = battery is null ? null : "Windows device property";
+            if (chosen.DualSense is { } dualSense && (battery is null || (!dualSense.IsBluetooth && battery.Charging == ChargingState.Unknown))
                 && await dualSense.ReadAsync(dualSenseCompatibility, cancellation) is { } reading)
             {
-                readings = [reading];
-                source = dualSense.IsBluetooth ? "DualSense Bluetooth HID" : "DualSense USB HID";
+                (readings, source) = AddBatteryFallback(readings, source, reading,
+                    dualSense.IsBluetooth ? "DualSense Bluetooth HID" : "DualSense USB HID");
             }
             bool bluetooth = chosen.DualSense?.IsBluetooth == true
                 || group.Any(item => item.Instance.Contains("BTH", StringComparison.OrdinalIgnoreCase));
@@ -194,7 +210,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 || group.Any(item => item.Wireless || LooksWireless(item.Name));
             string transport = bluetooth ? "Bluetooth" : chosen.DualSense is not null ? "USB"
                 : ReceiverBatteries.IsViaKeyboardReceiver(chosen.Instance) || IsRogDeltaII(name) ? "USB 2,4 ГГц" : "HID / Windows";
-            var sample = new DeviceSample(group.Key, name, chosen.Kind, transport, readings, wireless, source);
+            var sample = new DeviceSample(group.Key.Id, name, chosen.Kind, transport, readings, wireless, source);
             if (chosen.IsXInput && xinput.Length > 0)
                 matchedControllers.Add(sample);
             else
@@ -206,11 +222,9 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         if (matchedControllers.Count == 1 && xinput.Length == 1)
         {
             DeviceSample controller = matchedControllers[0];
-            samples.Add(controller.Readings.Count > 0 ? controller : controller with
-            {
-                Readings = xinput[0].Readings,
-                BatterySource = xinput[0].BatterySource
-            });
+            var (readings, source) = AddBatteryFallback(controller.Readings, controller.BatterySource,
+                xinput[0].Readings.FirstOrDefault(), "XInput");
+            samples.Add(controller with { Readings = readings, BatterySource = source });
         }
         else if (matchedControllers.Count == 0)
         {
@@ -239,7 +253,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             DeviceKind.Other => [.. InterfaceProperties, HidUsagePage, HidUsageId],
             _ => InterfaceProperties
         };
-        var items = await FindAsync(selector, properties, DeviceInformationKind.DeviceInterface, cancellation);
+        var items = await FindWithChargingAsync(selector, properties, DeviceInformationKind.DeviceInterface, cancellation);
         if (items.Length == 0 && kind is DeviceKind.Other or DeviceKind.Gamepad)
         {
             // Some Windows installations reject the battery or driver-name property on HID interfaces.
@@ -257,7 +271,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 : null;
             return new InterfaceDevice(kind ?? AudioKind(info), ContainerId(info), instance ?? info.Id,
                 name, ReadPercent(info), LooksWireless(info.Name),
-                kind == DeviceKind.Gamepad ? DualSenseBattery.FromPath(info.Id) : null, usb);
+                kind == DeviceKind.Gamepad ? DualSenseBattery.FromPath(info.Id) : null, usb, ReadCharging(info));
         }).ToArray();
     }
 
@@ -276,22 +290,27 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
 
     private static bool IsRogDeltaII(string name) => name.Contains("ROG Delta II", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<DeviceInformation?> GetContainerAsync(Guid id, CancellationToken cancellation)
+    private static async Task<DeviceInformation?> GetContainerAsync(Guid id, CancellationToken cancellation, bool readCharging = true)
     {
         try
         {
-            return await DeviceInformation.CreateFromIdAsync(id.ToString("B"), [BatteryProperty, BusNameProperty],
+            string[] properties = readCharging ? [BatteryProperty, BusNameProperty, ChargingProperty] : [BatteryProperty, BusNameProperty];
+            return await DeviceInformation.CreateFromIdAsync(id.ToString("B"), properties,
                 DeviceInformationKind.DeviceContainer).AsTask(cancellation);
         }
         catch (Exception ex) when (!cancellation.IsCancellationRequested)
         {
             Trace.WriteLine(ex);
-            return null;
+            return readCharging ? await GetContainerAsync(id, cancellation, readCharging: false) : null;
         }
     }
 
+    private static Task<DeviceInformation[]> FindWithChargingAsync(string selector, string[] properties,
+        DeviceInformationKind kind, CancellationToken cancellation) =>
+        FindAsync(selector, [..properties, ChargingProperty], kind, cancellation, properties);
+
     internal static async Task<DeviceInformation[]> FindAsync(string selector, string[] properties,
-        DeviceInformationKind kind, CancellationToken cancellation)
+        DeviceInformationKind kind, CancellationToken cancellation, string[]? fallbackProperties = null)
     {
         try
         {
@@ -300,7 +319,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         catch (Exception ex) when (!cancellation.IsCancellationRequested)
         {
             Trace.WriteLine(ex);
-            return [];
+            return fallbackProperties is null ? [] : await FindAsync(selector, fallbackProperties, kind, cancellation);
         }
     }
 
@@ -346,6 +365,13 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
     private static int? ReadPercent(DeviceInformation? info) =>
         Number(info, BatteryProperty) is >= 0 and <= 100 and int value ? value : null;
 
+    private static bool? ReadCharging(DeviceInformation? info) => DecodeChargingProperty(Number(info, ChargingProperty));
+
+    internal static bool? DecodeChargingProperty(int? value) => value switch { 0 => false, 1 => true, _ => null };
+
+    private static (int? Percent, bool? Charging) ReadWindowsBattery(DeviceInformation? info) =>
+        (ReadPercent(info), ReadCharging(info));
+
     private static int? Number(DeviceInformation? info, string property)
     {
         if (info is null || !info.Properties.TryGetValue(property, out object? value))
@@ -357,8 +383,42 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         info is not null && info.Properties.TryGetValue(property, out object? value) && value is string text
             && !string.IsNullOrWhiteSpace(text) ? text : null;
 
-    private static IReadOnlyList<BatteryReading> PercentReading(IEnumerable<int?> values) =>
-        values.FirstOrDefault(value => value.HasValue) is int percent ? [new BatteryReading("", percent)] : [];
+    private static BatteryReading? CombineWindowsReadings(IEnumerable<(int? Percent, bool? Charging)> values)
+    {
+        int? percent = null;
+        bool? charging = null;
+        foreach (var value in values)
+        {
+            percent ??= value.Percent;
+            charging ??= value.Charging;
+            if (percent.HasValue && charging.HasValue)
+                break;
+        }
+        return percent.HasValue || charging == true
+            ? new BatteryReading("", percent, Charging: charging == true ? ChargingState.Charging : ChargingState.Unknown)
+            : null;
+    }
+
+    private static (IReadOnlyList<BatteryReading> Readings, string? Source) AddBatteryFallback(
+        IReadOnlyList<BatteryReading> readings, string? source, BatteryReading? fallback, string fallbackSource)
+    {
+        if (fallback is null || readings.Count > 1)
+            return (readings, source);
+        if (readings.Count == 0)
+            return ([fallback], fallbackSource);
+
+        BatteryReading reading = readings[0];
+        if (reading.Label is not ("" or "Основной"))
+            return (readings, source);
+
+        var combined = reading with
+        {
+            Percent = reading.Percent ?? fallback.Percent,
+            Level = reading.HasLevel ? reading.Level : fallback.Level,
+            Charging = reading.Charging == ChargingState.Unknown ? fallback.Charging : reading.Charging
+        };
+        return combined == reading ? (readings, source) : ([combined], source is null ? fallbackSource : $"{source} + {fallbackSource}");
+    }
 
     internal static string KindName(DeviceKind kind) => kind switch
     {
@@ -381,9 +441,10 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
     }
 
     private sealed record InterfaceDevice(DeviceKind Kind, Guid Container, string Instance, string? Name, int? Percent,
-        bool Wireless = false, DualSenseBattery? DualSense = null, UsbHidInterface? Usb = null)
+        bool Wireless = false, DualSenseBattery? DualSense = null, UsbHidInterface? Usb = null, bool? Charging = null)
     {
         public string Key => $"windows:{(Container == Guid.Empty ? Instance : Container.ToString())}:{Kind}";
         public bool IsXInput => Kind == DeviceKind.Gamepad && Instance.Contains("IG_", StringComparison.OrdinalIgnoreCase);
+        public (int? Percent, bool? Charging) WindowsBattery => (Percent, Charging);
     }
 }

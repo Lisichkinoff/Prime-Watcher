@@ -14,6 +14,7 @@
         </ResourceDictionary.MergedDictionaries>
         <SolidColorBrush x:Key="Muted" Color="#B4B1C6" />
         <SolidColorBrush x:Key="Accent" Color="#C4B4FF" />
+        <SolidColorBrush x:Key="Charging" Color="#82E4AA" />
         <SolidColorBrush x:Key="PanelFill" Color="#292B38" />
         <SolidColorBrush x:Key="PanelLine" Color="#3A3C4D" />
         <BooleanToVisibilityConverter x:Key="VisibleWhenTrue" />
@@ -250,6 +251,9 @@
                                                                 <DataTrigger Binding="{Binding IsLow}" Value="True">
                                                                     <Setter Property="Foreground" Value="#FF9BAD" />
                                                                 </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsCharging}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{StaticResource Charging}" />
+                                                                </DataTrigger>
                                                             </Style.Triggers>
                                                         </Style>
                                                     </TextBlock.Style>
@@ -274,12 +278,15 @@
                     <StackPanel>
                         <WrapPanel Margin="0,0,0,8">
                             <Button Content="Обновить" Click="RefreshDiagnostics" Margin="0,0,7,0" />
-                            <Button x:Name="CopyDiagnostics" Content="Скопировать диагностику"
-                                    Click="CopyDiagnosticsClicked" IsEnabled="False" />
+                            <Button x:Name="SaveDiagnostics" Content="Сохранить диагностику"
+                                    Click="SaveDiagnosticsClicked" IsEnabled="False" />
                         </WrapPanel>
                         <TextBlock x:Name="DiagnosticsEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
-                        <Expander x:Name="UsbDiagnostics" Header="Интерфейсы USB HID" Visibility="Collapsed"
-                                  Margin="0,0,0,8">
+                        <Expander x:Name="UsbDiagnostics" Visibility="Collapsed" Margin="0,0,0,8"
+                                  AutomationProperties.Name="Интерфейсы USB HID">
+                            <Expander.Header>
+                                <TextBlock Text="Интерфейсы USB HID" Foreground="#F2EFFA" />
+                            </Expander.Header>
                             <ItemsControl x:Name="UsbDiagnosticInterfaces" Margin="0,5,0,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>

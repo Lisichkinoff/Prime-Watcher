@@ -13,8 +13,9 @@ internal static class PnpInputs
     private static readonly PropertyKey ContainerKey = new(new Guid("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"), 2);
     private static readonly PropertyKey BusNameKey = new(new Guid("540B947E-8B40-45BC-A8A2-6A0B894CBDA2"), 4);
     private static readonly PropertyKey BatteryKey = new(new Guid("49CD1F76-5626-4B17-A4E8-18B4AA1A2213"), 10);
+    private static readonly PropertyKey ChargingKey = new(new Guid("49CD1F76-5626-4B17-A4E8-18B4AA1A2213"), 11);
 
-    internal sealed record Endpoint(DeviceKind Kind, string Instance, Guid Container, string? Name, int? Percent);
+    internal sealed record Endpoint(DeviceKind Kind, string Instance, Guid Container, string? Name, int? Percent, bool? Charging);
 
     public static IEnumerable<Endpoint> Read()
     {
@@ -66,6 +67,7 @@ internal static class PnpInputs
             Guid container = Container(entry.DevInst);
             string? name = null;
             int? percent = null;
+            bool? charging = null;
             uint node = entry.DevInst;
             for (int depth = 0; depth < 5; depth++)
             {
@@ -75,13 +77,15 @@ internal static class PnpInputs
                 byte[]? battery = Property(node, BatteryKey, 1, 3);
                 if (battery is [<= 100] && percent is null)
                     percent = battery[0];
-                if ((name is not null && percent is not null) || container == Guid.Empty
+                if (!charging.HasValue && Property(node, ChargingKey, 1, 3) is [byte value])
+                    charging = WindowsDevices.DecodeChargingProperty(value);
+                if ((name is not null && percent.HasValue && charging.HasValue) || container == Guid.Empty
                     || CM_Get_Parent(out uint parent, node, 0) != 0 || Container(parent) != container)
                     break;
                 node = parent;
             }
 
-            yield return new Endpoint(kind, instance.ToString(), container, name, percent);
+            yield return new Endpoint(kind, instance.ToString(), container, name, percent, charging);
         }
     }
 
