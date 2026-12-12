@@ -9,15 +9,18 @@ internal enum BatteryLevel { Empty, Low, Medium, Full }
 internal enum ChargingState { Unknown, Charging, Full }
 
 internal sealed record BatteryReading(string Label, int? Percent = null, BatteryLevel? Level = null,
-    DateTimeOffset? ObservedAt = null, ChargingState Charging = ChargingState.Unknown)
+    DateTimeOffset? ObservedAt = null, ChargingState Charging = ChargingState.Unknown, bool IsTenPercentRange = false)
 {
     public bool HasLevel => Percent.HasValue || Level.HasValue;
-    public string Text => Percent is int percent ? $"{percent}%" : Level switch
+    public string? CompactPercent => IsTenPercentRange && Percent.HasValue ? $"~{Percent}" : Percent?.ToString();
+    public string Text => (Percent, Level) switch
     {
-        BatteryLevel.Empty => "Разряжен",
-        BatteryLevel.Low => "Низкий заряд",
-        BatteryLevel.Medium => "Средний заряд",
-        BatteryLevel.Full => "Полный заряд",
+        (int percent, _) when IsTenPercentRange => $"{percent - 5}–{percent + 4}%",
+        (int percent, _) => $"{percent}%",
+        (_, BatteryLevel.Empty) => "Разряжен",
+        (_, BatteryLevel.Low) => "Низкий заряд",
+        (_, BatteryLevel.Medium) => "Средний заряд",
+        (_, BatteryLevel.Full) => "Полный заряд",
         _ => "Заряд недоступен"
     };
 }
@@ -29,7 +32,8 @@ internal sealed record DeviceSample(string Id, string Name, DeviceKind Kind, str
     public bool CanAppearOnTaskbar => Kind == DeviceKind.Gamepad || Wireless || Readings.Count > 0;
     public bool HasBatteryReading => Readings.Any(reading => reading.HasLevel || reading.Charging != ChargingState.Unknown);
     // XInput slots can refer to a different controller on the next connection.
-    public bool HasStableIdentity => !Id.StartsWith("xinput:", StringComparison.OrdinalIgnoreCase);
+    public bool HasStableIdentity => IsStableId(Id);
+    public static bool IsStableId(string id) => !id.StartsWith("xinput:", StringComparison.OrdinalIgnoreCase);
 
     public static string FormatCharge(IReadOnlyList<BatteryReading> readings) => readings.Count == 0
         ? "Заряд недоступен"
@@ -90,8 +94,8 @@ internal sealed class DeviceHistory
                 ? sample with { Wireless = true } : sample;
             var observed = sample.Readings.Where(value => value.HasLevel)
                 .Select(value => (DateTimeOffset?)(value.ObservedAt ?? now)).Max();
-            var lastReadings = previous?.LastReadings ?? [];
-            if (observed.HasValue)
+            var lastReadings = sample.HasStableIdentity ? previous?.LastReadings ?? [] : [];
+            if (sample.HasStableIdentity && observed.HasValue)
             {
                 var savedReadings = lastReadings;
                 lastReadings = sample.Readings.Select(value => value.HasLevel
@@ -99,11 +103,17 @@ internal sealed class DeviceHistory
                         : savedReadings.FirstOrDefault(saved => saved.Label == value.Label))
                     .OfType<BatteryReading>().ToArray();
             }
-            states[sample.Id] = new DeviceState(current, true, lastReadings, observed ?? previous?.ObservedAt);
+            states[sample.Id] = new DeviceState(current, true, lastReadings,
+                observed ?? (sample.HasStableIdentity ? previous?.ObservedAt : null));
         }
 
         foreach (string id in states.Keys.Where(id => !present.Contains(id)).ToArray())
-            states[id] = states[id] with { Connected = false };
+        {
+            if (states[id].Device.HasStableIdentity)
+                states[id] = states[id] with { Connected = false };
+            else
+                states.Remove(id);
+        }
 
         return states.Values.OrderByDescending(value => value.Connected)
             .ThenBy(value => value.Device.Kind).ThenBy(value => value.Device.Name).ToArray();

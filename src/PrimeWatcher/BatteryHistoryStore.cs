@@ -26,7 +26,9 @@ internal sealed class BatteryHistoryStore(string path)
                     && !string.IsNullOrWhiteSpace(entry.Name) && entry.Transport is not null
                     && Enum.IsDefined(entry.Kind)
                     && entry.Readings is { Length: > 0 } && entry.Readings.All(reading =>
-                        reading is not null && reading.Label is not null && (reading.Percent is >= 0 and <= 100
+                        reading is not null && reading.Label is not null
+                        && (!reading.IsTenPercentRange || reading.Percent % 10 == 5)
+                        && (reading.Percent is >= 0 and <= 100
                             || reading.Level is BatteryLevel level && Enum.IsDefined(level))))
                 .Select(entry => new DeviceState(new DeviceSample(entry.Id, entry.Name, entry.Kind,
                     entry.Transport, [], entry.Wireless), false,

@@ -10,18 +10,22 @@ internal sealed class DeviceMonitor : IDisposable
 {
     private readonly BatteryHistoryStore historyStore = new(Path.Combine(AppSettings.DirectoryPath, "battery-history.json"));
     private readonly DeviceHistory history;
+    private readonly BatteryTimeline timeline;
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim refresh = new(0, 1);
     private readonly WindowsDevices devices;
     private volatile bool dualSenseCompatibility;
 
-    public event Action<IReadOnlyList<DeviceState>, IReadOnlyList<UsbInterfaceDiagnostic>>? Changed;
+    public event Action<IReadOnlyList<DeviceState>, IReadOnlyList<UsbInterfaceDiagnostic>,
+        IReadOnlyList<BatteryTimelineSeries>>? Changed;
     public IReadOnlyList<DeviceState> SavedDevices { get; }
+    public IReadOnlyList<BatteryTimelineSeries> SavedTimeline => timeline.Snapshot;
 
     public DeviceMonitor()
     {
         SavedDevices = historyStore.Load();
         history = new DeviceHistory(SavedDevices);
+        timeline = new BatteryTimeline(Path.Combine(AppSettings.DirectoryPath, "charge-timeline.json"), DateTimeOffset.UtcNow);
         devices = new WindowsDevices(RequestRefresh);
     }
 
@@ -51,9 +55,11 @@ internal sealed class DeviceMonitor : IDisposable
                 try
                 {
                     var snapshot = await devices.ScanAsync(lifetime.Token, dualSenseCompatibility);
-                    var current = history.Update(snapshot.Devices, DateTimeOffset.Now);
+                    var now = DateTimeOffset.UtcNow;
+                    var current = history.Update(snapshot.Devices, now);
                     historyStore.Save(current);
-                    Changed?.Invoke(current, snapshot.UsbInterfaces);
+                    timeline.Record(snapshot.Devices, now);
+                    Changed?.Invoke(current, snapshot.UsbInterfaces, timeline.Snapshot);
                 }
                 catch (Exception ex) when (!lifetime.IsCancellationRequested)
                 {

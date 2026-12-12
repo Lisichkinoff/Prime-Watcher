@@ -10,7 +10,11 @@ The taskbar indicators use the available space to the left of the tray. Select a
 
 Select **Settings → Move strip** and drag the indicators to a new position. Releasing the strip saves its location and restores click-through, so apps beneath it receive mouse input. **Settings → Return to clock** restores the default position on the selected display. A green lightning bolt marks devices actively reporting that they are charging. Icons and charge values turn red at or below the low-battery threshold set in **Settings**. Controllers that report only battery levels turn red at the low and empty levels.
 
+Use the up and down arrows in **Settings → Devices on the battery strip** to set the order. The strip gives earlier devices priority when space is limited. **Reset order** restores automatic ordering.
+
 Prime Watcher saves the last battery reading and its timestamp for recognized devices with a stable identifier. The device list shows saved readings after a restart and replaces them when fresh data arrives. The taskbar can still show the last reading for a sleeping wireless mouse or keyboard in a muted color. A dash indicates that a battery reading is unavailable. Controllers that report a battery level display bars. For devices that report charging status, the panel shows when charging is in progress or complete.
+
+Open **History** and select a device to see readings for the past 24 hours or seven days. Each reported battery has its own chart with charging marks and gaps for missing readings. Prime Watcher starts recording when it receives a reading from an identifiable device and keeps up to seven days of data locally.
 
 Select **Configure** on a device to set its display name and low-battery threshold. Leave either field blank to use the device name or the global threshold. The **Diagnostics** tab shows the battery data source and a list of USB HID interfaces with VID/PID, HID usage, and receiver read results where available. **Save diagnostics** writes those details to a JSON file in the location you choose and omits raw device paths.
 
@@ -33,7 +37,9 @@ The device list shows headsets, mice, keyboards, and controllers with current or
 | USB mouse | VGN Dragonfly F1 with USB HID ID `3554:F506` reports battery percentage and charging status. |
 | XInput | Four battery levels for compatible wireless controllers. Prime Watcher shows a percentage when it is available separately through Windows or Bluetooth. |
 
-Bluetooth battery readings on DualSense require enhanced HID reports. This mode can affect games that use Windows DirectInput until the controller is turned off. **Settings → Controllers → DualSense compatibility mode** stops Prime Watcher from enabling the enhanced reports. Bluetooth battery levels are still available when Windows supplies them or the controller already sends enhanced reports. Power-cycle the controller to clear an existing enhanced-report session. [SDL enhanced reports documentation](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)
+DualSense and DualSense Edge report partial charge in 10-point ranges over USB and enhanced Bluetooth HID. For example, the device list and diagnostics show **70–79%** for level 7. The strip shows **~75%** and the tray icon shows **~75**. The graph and low-charge threshold use the midpoint. A full-charge report gives **100%**. When Windows or the Bluetooth Battery Service provides a percentage, Prime Watcher uses that value directly. [PlayStation HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c)
+
+Enhanced Bluetooth HID reports can affect games that use Windows DirectInput until the controller is turned off. **Settings → Controllers → DualSense compatibility mode** stops Prime Watcher from enabling the enhanced reports. Bluetooth battery levels are still available when Windows supplies them or the controller already sends enhanced reports. Power-cycle the controller to clear an existing enhanced-report session. [SDL enhanced reports documentation](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)
 
 Protocol references include [Bluetooth Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAS_v1.1/out/en/index-en.html), [Windows charging state](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-chargingstate), [Logitech HID++](https://github.com/Logitech/cpg-docs/tree/master/hidpp20), [ASUS ROG Delta II HID battery reports](https://github.com/dvalfrid/rigstats/blob/main/docs/control-architecture.md#battery), [HyperX USB reports](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#hyperx-cloud-iii-s-wireless), [VGN USB reports](https://github.com/wushuai0802/myfinder-device-battery/issues/592), [VIA battery reports on the 36B0:3002 receiver](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#urx-core75-24-ghz), and [XInput battery information](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_battery_information).
 
@@ -43,15 +49,16 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
-./scripts/package.ps1 -Version 1.0.10
+dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
+./scripts/package.ps1 -Version 1.0.11
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.0.10/`. Put up to three short bullets in `release-notes/1.0.10.md` to show the changes in the app before applying the update. Pushing a version tag such as `v1.0.10` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.0.11/`. Put up to three short bullets in `release-notes/1.0.11.md` for the in-app update summary. Add `release-notes/1.0.11.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.11` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.0.10\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.0.11\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

@@ -17,7 +17,7 @@ using Rectangle = System.Drawing.Rectangle;
 
 namespace PrimeWatcher;
 
-internal enum PanelView { Devices, Diagnostics, Settings }
+internal enum PanelView { Devices, History, Diagnostics, Settings }
 
 internal partial class TrayPanel : Window
 {
@@ -55,11 +55,14 @@ internal partial class TrayPanel : Window
     }
 
     public void Render(IReadOnlyList<DeviceState> devices, IReadOnlyList<UsbInterfaceDiagnostic> usbInterfaces,
-        AppSettings settings, bool scanned)
+        AppSettings settings, bool scanned, IReadOnlyList<BatteryTimelineSeries> timeline)
     {
         currentDevices = devices;
         currentUsbInterfaces = usbInterfaces;
+        bool historyChanged = !ReferenceEquals(currentTimeline, timeline)
+            || !ReferenceEquals(currentSettings.PerDevice, settings.PerDevice);
         currentSettings = settings;
+        currentTimeline = timeline;
         var rows = devices.Where(device => (device.HasCurrentReading || device.IsLastReading) && device.Device.Kind != DeviceKind.Other)
             .OrderByDescending(device => device.HasCurrentReading)
             .Select(device => new Row(device.Device.Id, settings.DeviceName(device.Device), device.Charge,
@@ -91,17 +94,27 @@ internal partial class TrayPanel : Window
 
         var options = devices.Where(state => state.Device.Kind != DeviceKind.Other
                 && (state.Connected && state.Device.CanAppearOnTaskbar || state.KeepLastChargeVisible))
-            .Select(state => (state.Device.Id, settings.DeviceName(state.Device), state.Device.Transport)).ToArray();
+            .OrderBy(state => settings.TaskbarOrderIndex(state.Device.Id))
+            .ThenBy(state => state.Device.Kind).ThenBy(state => state.IsLastReading)
+            .Select(state => (state.Device.Id, Name: settings.DeviceName(state.Device), state.Device.Transport,
+                CanOrder: state.Device.HasStableIdentity)).ToArray();
         if (!options.SequenceEqual(deviceOptions.Select(option => option.Device)))
         {
-            deviceOptions = options.Select(option => new DeviceOption(option)).ToArray();
+            int first = Array.FindIndex(options, option => option.CanOrder);
+            int last = Array.FindLastIndex(options, option => option.CanOrder);
+            deviceOptions = options.Select((option, index) =>
+                new DeviceOption(option, index > first, index < last)).ToArray();
             DeviceOptions.ItemsSource = deviceOptions;
-            DeviceOptionsCard.Visibility = deviceOptions.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
+        bool customOrder = settings.TaskbarDeviceOrder.Length > 0;
+        DeviceOptionsCard.Visibility = deviceOptions.Length > 0 || customOrder ? Visibility.Visible : Visibility.Collapsed;
+        ResetIndicatorOrder.IsEnabled = customOrder;
         foreach (var option in deviceOptions)
             option.Enabled = settings.IsTaskbarDeviceEnabled(option.Id);
         if (SettingsView.Visibility == Visibility.Visible)
             UpdateIndicatorPreview();
+        if (historyChanged && HistoryView.IsVisible)
+            RefreshHistory();
     }
 
     public void SetOptions(AppSettings settings)
@@ -268,18 +281,23 @@ internal partial class TrayPanel : Window
             MoveIndicatorsCancelled?.Invoke();
         SettingsView.Visibility = view == PanelView.Settings ? Visibility.Visible : Visibility.Collapsed;
         DeviceView.Visibility = view == PanelView.Devices ? Visibility.Visible : Visibility.Collapsed;
+        HistoryView.Visibility = view == PanelView.History ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticView.Visibility = view == PanelView.Diagnostics ? Visibility.Visible : Visibility.Collapsed;
         SettingsTab.Tag = view == PanelView.Settings ? "Selected" : null;
         DevicesTab.Tag = view == PanelView.Devices ? "Selected" : null;
+        HistoryTab.Tag = view == PanelView.History ? "Selected" : null;
         DiagnosticsTab.Tag = view == PanelView.Diagnostics ? "Selected" : null;
         if (view == PanelView.Settings)
         {
             RefreshMonitorOptions();
             UpdateIndicatorPreview();
         }
+        else if (view == PanelView.History)
+            RefreshHistory();
     }
 
     private void ShowDevices(object sender, RoutedEventArgs args) => SelectView(PanelView.Devices);
+    private void ShowHistory(object sender, RoutedEventArgs args) => SelectView(PanelView.History);
     private void ShowDiagnostics(object sender, RoutedEventArgs args) => SelectView(PanelView.Diagnostics);
     private void ShowSettings(object sender, RoutedEventArgs args) => SelectView(PanelView.Settings);
     private void ClosePanel(object sender, RoutedEventArgs args) => Hide();
@@ -426,6 +444,32 @@ internal partial class TrayPanel : Window
             SettingsChanged?.Invoke(settings => settings with { TaskbarLowCharge = (int)args.NewValue });
     }
 
+    private void MoveIndicatorUp(object sender, RoutedEventArgs args) => MoveIndicator((Button)sender, -1);
+    private void MoveIndicatorDown(object sender, RoutedEventArgs args) => MoveIndicator((Button)sender, 1);
+
+    private void MoveIndicator(Button button, int direction)
+    {
+        string id = (string)button.Tag;
+        var ordered = deviceOptions.Where(option => option.CanOrder).Select(option => option.Id).ToArray();
+        SettingsChanged?.Invoke(settings => settings.MoveTaskbarDevice(ordered, id, direction));
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            int index = Array.FindIndex(deviceOptions, option => option.Id == id);
+            if (index < 0 || DeviceOptions.ItemContainerGenerator.ContainerFromIndex(index) is not ContentPresenter item
+                || item.ContentTemplate is not { } template)
+                return;
+            string control = direction < 0 ? "MoveEarlier" : "MoveLater";
+            var target = template.FindName(control, item) as Button;
+            if (target?.IsEnabled != true)
+                target = template.FindName(direction < 0 ? "MoveLater" : "MoveEarlier", item) as Button;
+            target?.Focus();
+        }));
+    }
+
+    private void ResetIndicatorOrderClicked(object sender, RoutedEventArgs args) =>
+        SettingsChanged?.Invoke(settings => settings with { TaskbarDeviceOrder = [] });
+
     private void MoveIndicatorPositionClicked(object sender, RoutedEventArgs args) => MoveIndicatorsRequested?.Invoke();
     private void ResetIndicatorPositionClicked(object sender, RoutedEventArgs args) => ResetIndicatorPositionRequested?.Invoke();
 
@@ -449,13 +493,19 @@ internal partial class TrayPanel : Window
     private sealed record DiagnosticRow(string Id, string Name, string Transport, string Charge, bool Unclassified, bool CanConfigure);
     private sealed record MonitorOption(string? Name, string Label);
 
-    private sealed class DeviceOption((string Id, string Name, string Transport) device) : INotifyPropertyChanged
+    private sealed class DeviceOption((string Id, string Name, string Transport, bool CanOrder) device,
+        bool canMoveUp, bool canMoveDown) : INotifyPropertyChanged
     {
         private bool enabled = true;
-        public (string Id, string Name, string Transport) Device { get; } = device;
+        public (string Id, string Name, string Transport, bool CanOrder) Device { get; } = device;
         public string Id => Device.Id;
         public string Name => Device.Name;
         public string Transport => Device.Transport;
+        public bool CanOrder => Device.CanOrder;
+        public bool CanMoveUp => CanOrder && canMoveUp;
+        public bool CanMoveDown => CanOrder && canMoveDown;
+        public string MoveUpLabel => $"Переместить выше {Name}";
+        public string MoveDownLabel => $"Переместить ниже {Name}";
         public event PropertyChangedEventHandler? PropertyChanged;
 
         public bool Enabled

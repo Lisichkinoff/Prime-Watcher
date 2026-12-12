@@ -17,6 +17,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     public bool TaskbarShowValues { get; init; } = true;
     public DeviceKind[] TaskbarHiddenKinds { get; init; } = [];
     public string[] TaskbarHiddenDevices { get; init; } = [];
+    public string[] TaskbarDeviceOrder { get; init; } = [];
     public int TaskbarLowCharge { get; init; } = 15;
     public Dictionary<string, DeviceSettings> PerDevice { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public IndicatorPosition? TaskbarPosition { get; init; }
@@ -27,6 +28,27 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     public bool IsTaskbarDeviceEnabled(string id) => !TaskbarHiddenDevices.Contains(id, StringComparer.OrdinalIgnoreCase);
     public string DeviceName(DeviceSample device) => PerDevice.GetValueOrDefault(device.Id)?.Name ?? device.Name;
     public int LowChargeFor(DeviceSample device) => PerDevice.GetValueOrDefault(device.Id)?.LowCharge ?? TaskbarLowCharge;
+
+    public int TaskbarOrderIndex(string id)
+    {
+        int index = Array.FindIndex(TaskbarDeviceOrder, ordered => string.Equals(ordered, id, StringComparison.OrdinalIgnoreCase));
+        return index < 0 ? int.MaxValue : index;
+    }
+
+    public AppSettings MoveTaskbarDevice(IReadOnlyList<string> devices, string id, int direction)
+    {
+        var visible = devices.ToList();
+        int index = visible.FindIndex(device => string.Equals(device, id, StringComparison.OrdinalIgnoreCase));
+        int next = index + direction;
+        if (index < 0 || next < 0 || next >= visible.Count)
+            return this;
+
+        var order = TaskbarDeviceOrder.Concat(visible).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        int first = order.FindIndex(device => string.Equals(device, visible[index], StringComparison.OrdinalIgnoreCase));
+        int second = order.FindIndex(device => string.Equals(device, visible[next], StringComparison.OrdinalIgnoreCase));
+        (order[first], order[second]) = (order[second], order[first]);
+        return this with { TaskbarDeviceOrder = order.ToArray() };
+    }
 
     public AppSettings WithDeviceSettings(string id, DeviceSettings value)
     {
@@ -45,7 +67,8 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
             && IsTaskbarKindEnabled(device.Device.Kind) && IsTaskbarDeviceEnabled(device.Device.Id)
             && (!TaskbarOnlyWithCharge || device.DisplayReadings.Count > 0));
         return TaskbarOnePerKind ? candidates.GroupBy(device => device.Device.Kind).Select(group => group
-                .OrderByDescending(device => string.Equals(device.Device.Id, PinnedDevice, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(device => TaskbarOrderIndex(device.Device.Id))
+                .ThenByDescending(device => string.Equals(device.Device.Id, PinnedDevice, StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(device => device.HasCurrentReading)
                 .ThenByDescending(device => device.IsCharging)
                 .ThenByDescending(device => device.DisplayReadings.Count > 0)
@@ -64,29 +87,34 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
         try
         {
             if (File.Exists(SettingsFile) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile)) is { } saved)
-            {
-                var perDevice = new Dictionary<string, DeviceSettings>(StringComparer.OrdinalIgnoreCase);
-                foreach (var (id, value) in saved.PerDevice ?? [])
-                    if (value is not null)
-                        perDevice[id] = value with
-                        {
-                            Name = string.IsNullOrWhiteSpace(value.Name) ? null : value.Name.Trim(),
-                            LowCharge = value.LowCharge is int charge ? Math.Clamp(charge, 0, 100) : null
-                        };
-                return saved with
-                {
-                    TaskbarHiddenKinds = saved.TaskbarHiddenKinds ?? [],
-                    TaskbarHiddenDevices = saved.TaskbarHiddenDevices ?? [],
-                    TaskbarLowCharge = Math.Clamp(saved.TaskbarLowCharge, 0, 100),
-                    PerDevice = perDevice
-                };
-            }
+                return saved.Normalize();
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             Trace.WriteLine(ex);
         }
         return new();
+    }
+
+    internal AppSettings Normalize()
+    {
+        var perDevice = new Dictionary<string, DeviceSettings>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, value) in PerDevice ?? [])
+            if (value is not null)
+                perDevice[id] = value with
+                {
+                    Name = string.IsNullOrWhiteSpace(value.Name) ? null : value.Name.Trim(),
+                    LowCharge = value.LowCharge is int charge ? Math.Clamp(charge, 0, 100) : null
+                };
+        return this with
+        {
+            TaskbarHiddenKinds = TaskbarHiddenKinds ?? [],
+            TaskbarHiddenDevices = TaskbarHiddenDevices ?? [],
+            TaskbarDeviceOrder = (TaskbarDeviceOrder ?? []).Where(id => !string.IsNullOrWhiteSpace(id) && DeviceSample.IsStableId(id))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            TaskbarLowCharge = Math.Clamp(TaskbarLowCharge, 0, 100),
+            PerDevice = perDevice
+        };
     }
 
     public void Save()

@@ -9,25 +9,25 @@ namespace PrimeWatcher;
 
 internal static class TrayIcon
 {
-    public static (string Key, int? Percent, BatteryLevel? Level, bool Offline) Appearance(DeviceState? state)
+    public static (string Key, int? Percent, BatteryLevel? Level, bool Offline, string? CompactPercent) Appearance(DeviceState? state)
     {
         if (state is null)
-            return ("idle", null, null, false);
+            return ("idle", null, null, false, null);
         if (!state.Connected && !state.KeepLastChargeVisible)
-            return ("offline", null, null, true);
+            return ("offline", null, null, true, null);
 
         var readings = state.DisplayReadings;
         BatteryReading? reading = readings.FirstOrDefault(value => value.Label is "" or "Основной" && value.Percent.HasValue)
             ?? readings.Where(value => value.Percent.HasValue).OrderBy(value => value.Percent).FirstOrDefault()
             ?? readings.FirstOrDefault(value => value.Level.HasValue);
         string key = reading?.Text ?? "unknown";
-        return (state.IsLastReading ? $"last:{key}" : key, reading?.Percent, reading?.Level, false);
+        return (state.IsLastReading ? $"last:{key}" : key, reading?.Percent, reading?.Level, false, reading?.CompactPercent);
     }
 
     public static bool IsLowCharge(int? percent, BatteryLevel? level, int threshold) =>
         percent is int charge ? charge <= threshold : level is BatteryLevel.Empty or BatteryLevel.Low;
 
-    public static Icon Create(int? percent, BatteryLevel? level, bool offline, bool lastReading, bool lowCharge)
+    public static Icon Create(string? compactPercent, BatteryLevel? level, bool offline, bool lastReading, bool lowCharge)
     {
         using var bitmap = new Bitmap(32, 32);
         using var graphics = Graphics.FromImage(bitmap);
@@ -42,12 +42,15 @@ internal static class TrayIcon
         graphics.FillRoundedRectangle(background, new RectangleF(1, 1, 30, 30), new SizeF(7, 7));
         graphics.FillRoundedRectangle(foreground, new RectangleF(5, 7, 21, 18), new SizeF(3, 3));
         graphics.FillRectangle(foreground, 26, 13, 3, 6);
-        if (percent.HasValue)
+        if (compactPercent is not null)
         {
             using var text = new SolidBrush(tile);
-            using var font = new Font("Segoe UI", percent == 100 ? 11 : 15, FontStyle.Bold, GraphicsUnit.Pixel);
-            using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            graphics.DrawString(percent.Value.ToString(), font, text, new RectangleF(4, 6, 23, 18), format);
+            using var font = new Font("Segoe UI", compactPercent.Length >= 3 ? 11 : 15, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var format = StringFormat.GenericTypographic;
+            format.Alignment = StringAlignment.Center;
+            format.LineAlignment = StringAlignment.Center;
+            format.FormatFlags |= StringFormatFlags.NoWrap;
+            graphics.DrawString(compactPercent, font, text, new RectangleF(4, 6, 23, 18), format);
         }
         else if (offline)
         {

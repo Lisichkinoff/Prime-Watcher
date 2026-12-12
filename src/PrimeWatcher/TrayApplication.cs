@@ -33,6 +33,7 @@ internal sealed class TrayApplication : IDisposable
     private string? iconKey;
     private IReadOnlyList<DeviceState> devices;
     private IReadOnlyList<UsbInterfaceDiagnostic> usbInterfaces = [];
+    private IReadOnlyList<BatteryTimelineSeries> timeline;
     private bool scanned;
     private bool checking;
     private bool disposed;
@@ -41,6 +42,7 @@ internal sealed class TrayApplication : IDisposable
     {
         this.application = application;
         devices = monitor.SavedDevices;
+        timeline = monitor.SavedTimeline;
         taskbar = new TaskbarIndicators();
         menu.Items.Add("Открыть Prime Watcher", null, (_, _) => OpenPanel());
         menu.Items.Add("Настройки", null, (_, _) => OpenPanel(PanelView.Settings));
@@ -103,12 +105,13 @@ internal sealed class TrayApplication : IDisposable
         panel.UpdateCheckRequested += CheckUpdates;
         panel.RestartRequested += ApplyUpdate;
         panel.DiagnosticsRefreshRequested += monitor.RequestRefresh;
-        monitor.Changed += (snapshot, usb) => application.Dispatcher.BeginInvoke(() =>
+        monitor.Changed += (snapshot, usb, recorded) => application.Dispatcher.BeginInvoke(() =>
         {
             if (disposed || application.Dispatcher.HasShutdownStarted)
                 return;
             devices = snapshot;
             usbInterfaces = usb;
+            timeline = recorded;
             scanned = true;
             Render();
         });
@@ -187,7 +190,7 @@ internal sealed class TrayApplication : IDisposable
 
     private void Render()
     {
-        panel.Render(devices, usbInterfaces, settings, scanned);
+        panel.Render(devices, usbInterfaces, settings, scanned, timeline);
         taskbar.Render(devices, settings);
         try { RenderTrayIcon(); }
         catch (Exception ex) when (ex is ExternalException or Win32Exception or ArgumentException or InvalidOperationException)
@@ -206,7 +209,7 @@ internal sealed class TrayApplication : IDisposable
                 ?? supported.FirstOrDefault(device => device.Connected);
         var appearance = TrayIcon.Appearance(focus);
         if (focus is null && settings.PinnedDevice is not null && scanned)
-            appearance = ("offline", null, null, true);
+            appearance = ("offline", null, null, true, null);
         bool showAppIcon = settings.PinnedDevice is null
             || appearance is { Percent: null, Level: null, Offline: false };
         bool low = focus is not null && TrayIcon.IsLowCharge(appearance.Percent, appearance.Level,
@@ -215,7 +218,7 @@ internal sealed class TrayApplication : IDisposable
         if (nextIconKey != iconKey)
         {
             var next = showAppIcon ? LoadAppIcon()
-                : TrayIcon.Create(appearance.Percent, appearance.Level, appearance.Offline, focus?.IsLastReading == true, low);
+                : TrayIcon.Create(appearance.CompactPercent, appearance.Level, appearance.Offline, focus?.IsLastReading == true, low);
             try { tray.Icon = next; }
             catch
             {

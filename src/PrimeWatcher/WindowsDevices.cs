@@ -130,7 +130,8 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
 
             var readings = reader is null ? [] : await reader.ReadAsync(cancellation);
             string? source = readings.Count > 0 ? "Bluetooth LE Battery Service" : null;
-            if (readings.Count == 0 || (readings.Count == 1 && readings[0].Charging == ChargingState.Unknown))
+            if (readings.Count == 0 || (readings.Count == 1
+                && (readings[0].Charging == ChargingState.Unknown || !readings[0].HasLevel)))
             {
                 var windows = nodes.Select(node => ReadWindowsBattery(node.Info)).Concat(related.Select(item => item.WindowsBattery));
                 var battery = CombineWindowsReadings(windows);
@@ -138,12 +139,8 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                     battery = CombineWindowsReadings(windows.Append(ReadWindowsBattery(await GetContainerAsync(ids[0], cancellation))));
                 (readings, source) = AddBatteryFallback(readings, source, battery, "Windows device property");
             }
-            if (readings.Count == 0 && dualSense is not null
-                && await dualSense.ReadAsync(dualSenseCompatibility, cancellation) is { } reading)
-            {
-                readings = [reading];
-                source = "DualSense Bluetooth HID";
-            }
+            if (dualSense is not null)
+                (readings, source) = await CompleteDualSenseAsync(dualSense, readings, source, dualSenseCompatibility, cancellation);
             string name = dualSense?.Name
                 ?? nodes.Select(node => node.Info.Name).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))
                 ?? KindName(kind);
@@ -198,12 +195,8 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
 
             IReadOnlyList<BatteryReading> readings = battery is null ? [] : [battery];
             string? source = battery is null ? null : "Windows device property";
-            if (chosen.DualSense is { } dualSense && (battery is null || (!dualSense.IsBluetooth && battery.Charging == ChargingState.Unknown))
-                && await dualSense.ReadAsync(dualSenseCompatibility, cancellation) is { } reading)
-            {
-                (readings, source) = AddBatteryFallback(readings, source, reading,
-                    dualSense.IsBluetooth ? "DualSense Bluetooth HID" : "DualSense USB HID");
-            }
+            if (chosen.DualSense is { } dualSense)
+                (readings, source) = await CompleteDualSenseAsync(dualSense, readings, source, dualSenseCompatibility, cancellation);
             bool bluetooth = chosen.DualSense?.IsBluetooth == true
                 || group.Any(item => item.Instance.Contains("BTH", StringComparison.OrdinalIgnoreCase));
             bool wireless = bluetooth || readings.Count > 0 || LooksWireless(name) || LooksWireless(container?.Name)
@@ -399,7 +392,26 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             : null;
     }
 
-    private static (IReadOnlyList<BatteryReading> Readings, string? Source) AddBatteryFallback(
+    internal static bool NeedsDualSenseReport(IReadOnlyList<BatteryReading> readings, bool bluetooth) =>
+        readings.Count == 0 || (readings.Count == 1 && readings[0].Label is ("" or "Основной")
+            && (readings[0].Percent is null || (!bluetooth && readings[0].Charging == ChargingState.Unknown)));
+
+    private static async Task<(IReadOnlyList<BatteryReading> Readings, string? Source)> CompleteDualSenseAsync(
+        DualSenseBattery device, IReadOnlyList<BatteryReading> readings, string? source,
+        bool compatibilityMode, CancellationToken cancellation)
+    {
+        // Avoid enabling enhanced Bluetooth reports if Windows already supplies a percentage.
+        if (!NeedsDualSenseReport(readings, device.IsBluetooth))
+            return (readings, source);
+
+        var hid = await device.ReadAsync(compatibilityMode, cancellation);
+        string hidSource = device.IsBluetooth ? "DualSense Bluetooth HID" : "DualSense USB HID";
+        if (hid is { Charging: ChargingState.Full })
+            return ([hid], hidSource);
+        return AddBatteryFallback(readings, source, hid, hidSource);
+    }
+
+    internal static (IReadOnlyList<BatteryReading> Readings, string? Source) AddBatteryFallback(
         IReadOnlyList<BatteryReading> readings, string? source, BatteryReading? fallback, string fallbackSource)
     {
         if (fallback is null || readings.Count > 1)
@@ -414,6 +426,8 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         var combined = reading with
         {
             Percent = reading.Percent ?? fallback.Percent,
+            IsTenPercentRange = reading.Percent.HasValue ? reading.IsTenPercentRange : fallback.IsTenPercentRange,
+            ObservedAt = reading.HasLevel ? reading.ObservedAt : fallback.ObservedAt,
             Level = reading.HasLevel ? reading.Level : fallback.Level,
             Charging = reading.Charging == ChargingState.Unknown ? fallback.Charging : reading.Charging
         };

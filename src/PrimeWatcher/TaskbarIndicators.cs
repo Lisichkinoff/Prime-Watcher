@@ -596,22 +596,22 @@ internal sealed class TaskbarIndicators : Window
         lastForeground = startOrSearchWindow = IntPtr.Zero;
     }
 
-    private static Indicator[] GetIndicators(IReadOnlyList<DeviceState> devices, AppSettings settings) =>
+    internal static Indicator[] GetIndicators(IReadOnlyList<DeviceState> devices, AppSettings settings) =>
         settings.GetTaskbarDevices(devices).Select(device =>
         {
             var appearance = TrayIcon.Appearance(device);
             bool selected = string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
-            string? value = !settings.TaskbarShowValues ? null : appearance.Percent is int percent ? $"{percent}%"
+            string? value = !settings.TaskbarShowValues ? null : appearance.CompactPercent is string percent ? $"{percent}%"
                 : appearance.Level is BatteryLevel level ? LevelSymbol(level) : "—";
             bool low = TrayIcon.IsLowCharge(appearance.Percent, appearance.Level, settings.LowChargeFor(device.Device));
             return new Indicator(device.Device.Kind, value,
                 $"{settings.DeviceName(device.Device)} · {device.Charge} · {device.Detail}",
-                selected, device.IsLastReading, low, device.IsCharging);
+                selected, device.IsLastReading, low, device.IsCharging, settings.TaskbarOrderIndex(device.Device.Id));
         }).ToArray();
 
-    private static Indicator[] VisibleIndicators(Indicator[] source, int capacity) =>
-        source.OrderByDescending(item => item.Selected).ThenBy(item => item.Kind).ThenBy(item => item.LastReading)
-            .Take(capacity).OrderBy(item => item.Kind).ToArray();
+    internal static Indicator[] VisibleIndicators(Indicator[] source, int capacity) =>
+        source.OrderBy(item => item.Order).ThenByDescending(item => item.Selected).ThenBy(item => item.Kind)
+            .ThenBy(item => item.LastReading).Take(capacity).OrderBy(item => item.Order).ThenBy(item => item.Kind).ToArray();
 
     internal static bool RenderPreview(StackPanel preview, IReadOnlyList<DeviceState> devices, AppSettings settings)
     {
@@ -745,8 +745,8 @@ internal sealed class TaskbarIndicators : Window
     }
 
     private static readonly Geometry ChargingGlyph = Geometry.Parse("M 4,0 L 0,5 3,5 2,9 6,3 3,3 Z");
-    private sealed record Indicator(DeviceKind Kind, string? Value, string Description, bool Selected, bool LastReading,
-        bool Low, bool Charging);
+    internal sealed record Indicator(DeviceKind Kind, string? Value, string Description, bool Selected, bool LastReading,
+        bool Low, bool Charging, int Order);
     private sealed record PreviewState(bool Light, bool Floating, bool HighContrast, bool ShowValues);
 
     private delegate void WinEventCallback(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,

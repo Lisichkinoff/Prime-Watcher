@@ -140,6 +140,15 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
             : ChargingState.Unknown;
     }
 
+    internal static int? DecodeStatusPercent(ReadOnlySpan<byte> status)
+    {
+        // BAS 1.1 Battery Level Status: flags, power state (2 bytes), optional identifier, optional level.
+        if (status.Length < 4 || (status[0] & 2) == 0 || (status[1] & 1) == 0)
+            return null;
+        int index = (status[0] & 1) == 0 ? 3 : 5;
+        return index < status.Length && status[index] <= 100 ? status[index] : null;
+    }
+
     private sealed class BatteryPart(GattCharacteristic characteristic, string label, GattCharacteristic? statusCharacteristic,
         Action onChanged) : IDisposable
     {
@@ -151,14 +160,19 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
         private DateTimeOffset lastPoll;
         private DateTimeOffset lastStatusPoll;
         private byte powerState;
+        private int? statusPercent;
+        private DateTimeOffset? statusObservedAt;
 
         public BatteryReading Reading
         {
             get
             {
                 lock (gate)
-                    return new BatteryReading(label, percent, ObservedAt: observedAt,
-                        Charging: DecodePowerState(powerState, percent));
+                {
+                    int? level = percent ?? statusPercent;
+                    return new BatteryReading(label, level, ObservedAt: percent.HasValue ? observedAt : statusObservedAt,
+                        Charging: DecodePowerState(powerState, level));
+                }
             }
         }
 
@@ -229,6 +243,7 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
 
             lastStatusPoll = DateTimeOffset.UtcNow;
             byte state = 0;
+            int? level = null;
             try
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -237,8 +252,10 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
                 if (response.Status == GattCommunicationStatus.Success && response.Value?.Length >= 3)
                 {
                     using var reader = DataReader.FromBuffer(response.Value);
-                    reader.ReadByte(); // Flags
-                    state = reader.ReadByte(); // Low byte of Power State
+                    var status = new byte[Math.Min(reader.UnconsumedBufferLength, 6u)];
+                    reader.ReadBytes(status);
+                    state = status[1];
+                    level = DecodeStatusPercent(status);
                 }
             }
             catch (Exception ex) when (!cancellation.IsCancellationRequested)
@@ -246,7 +263,11 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
                 Trace.WriteLine(ex);
             }
             lock (gate)
+            {
                 powerState = state;
+                statusPercent = level;
+                statusObservedAt = level.HasValue ? DateTimeOffset.Now : null;
+            }
         }
 
         private void ValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)

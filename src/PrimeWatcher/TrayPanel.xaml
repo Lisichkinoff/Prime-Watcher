@@ -66,6 +66,14 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="IndicatorOrderButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Padding" Value="8,4" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.4" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="TabButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
@@ -175,13 +183,15 @@
                 </Button>
             </Grid>
             <Border DockPanel.Dock="Top" Background="#252632" CornerRadius="13" Padding="3" Margin="0,0,0,12">
-                <UniformGrid Columns="3">
+                <UniformGrid Columns="4">
                     <Button x:Name="DevicesTab" Style="{StaticResource TabButton}" Content="Устройства"
-                            Tag="Selected" Click="ShowDevices" />
+                            Tag="Selected" Padding="4,6" Click="ShowDevices" />
+                    <Button x:Name="HistoryTab" Style="{StaticResource TabButton}" Content="История"
+                            Padding="4,6" Click="ShowHistory" />
                     <Button x:Name="DiagnosticsTab" Style="{StaticResource TabButton}" Content="Диагностика"
-                            Click="ShowDiagnostics" />
+                            Padding="4,6" Click="ShowDiagnostics" />
                     <Button x:Name="SettingsTab" Style="{StaticResource TabButton}" Content="Настройки"
-                            Click="ShowSettings" />
+                            Padding="4,6" Click="ShowSettings" />
                 </UniformGrid>
             </Border>
             <Border x:Name="Guide" DockPanel.Dock="Top" Style="{StaticResource Card}"
@@ -271,6 +281,32 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+                <ScrollViewer x:Name="HistoryView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <TextBlock x:Name="HistoryEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                        <StackPanel x:Name="HistoryContent" Visibility="Collapsed">
+                            <Label Content="Устройство" Target="{Binding ElementName=HistoryDevice}" Padding="0,0,0,4"
+                                   Foreground="{StaticResource Muted}" />
+                            <ComboBox x:Name="HistoryDevice" DisplayMemberPath="Name" Foreground="#262337"
+                                      Margin="0,0,0,8" SelectionChanged="HistoryDeviceChanged" />
+                            <Border Background="#252632" CornerRadius="13" Padding="3" Margin="0,0,0,10">
+                                <UniformGrid Columns="2">
+                                    <Button x:Name="HistoryDay" Style="{StaticResource TabButton}" Tag="Selected"
+                                            Content="24 часа" Click="HistoryDayClicked" />
+                                    <Button x:Name="HistoryWeek" Style="{StaticResource TabButton}"
+                                            Content="7 дней" Click="HistoryWeekClicked" />
+                                </UniformGrid>
+                            </Border>
+                            <TextBlock x:Name="HistoryRangeEmpty" Text="За этот период показаний нет."
+                                       Foreground="{StaticResource Muted}" Visibility="Collapsed" TextWrapping="Wrap" />
+                            <StackPanel x:Name="HistoryCharts" />
+                            <TextBlock x:Name="HistoryChargingLegend" Text="Зелёные отметки показывают зарядку."
+                                       Foreground="{StaticResource Charging}" FontSize="12" TextWrapping="Wrap"
+                                       Visibility="Collapsed" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
                 <ScrollViewer x:Name="DiagnosticView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
@@ -399,22 +435,41 @@
                                 Margin="0,0,0,8">
                             <StackPanel>
                                 <TextBlock Text="Устройства на полосе заряда" Style="{StaticResource SectionHeading}" />
-                                <TextBlock Text="Выберите устройства среди включённых типов."
-                                           Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,5" TextWrapping="Wrap" />
+                                <TextBlock Text="Стрелки задают порядок на полосе и приоритет, если места мало."
+                                           Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,7" TextWrapping="Wrap" />
                                 <ItemsControl x:Name="DeviceOptions">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <CheckBox Tag="{Binding Id}" IsChecked="{Binding Enabled, Mode=OneWay}"
-                                                      Click="TaskbarDeviceChanged" AutomationProperties.Name="{Binding Name}">
-                                                <StackPanel Margin="0,3">
-                                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{Binding Transport}" FontSize="11"
-                                                               Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <CheckBox Tag="{Binding Id}" IsChecked="{Binding Enabled, Mode=OneWay}"
+                                                          Click="TaskbarDeviceChanged" AutomationProperties.Name="{Binding Name}">
+                                                    <StackPanel Margin="0,3">
+                                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                                        <TextBlock Text="{Binding Transport}" FontSize="11"
+                                                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </CheckBox>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{Binding CanOrder, Converter={StaticResource VisibleWhenTrue}}">
+                                                    <Button x:Name="MoveEarlier" Content="↑" Tag="{Binding Id}" Style="{StaticResource IndicatorOrderButton}"
+                                                            IsEnabled="{Binding CanMoveUp}" Click="MoveIndicatorUp"
+                                                            ToolTip="{Binding MoveUpLabel}" AutomationProperties.Name="{Binding MoveUpLabel}" />
+                                                    <Button x:Name="MoveLater" Content="↓" Tag="{Binding Id}" Style="{StaticResource IndicatorOrderButton}"
+                                                            Margin="4,0,0,0"
+                                                            IsEnabled="{Binding CanMoveDown}" Click="MoveIndicatorDown"
+                                                            ToolTip="{Binding MoveDownLabel}" AutomationProperties.Name="{Binding MoveDownLabel}" />
                                                 </StackPanel>
-                                            </CheckBox>
+                                            </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
+                                <Button x:Name="ResetIndicatorOrder" Content="Сбросить порядок" HorizontalAlignment="Left"
+                                        Margin="0,5,0,0" Click="ResetIndicatorOrderClicked" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Margin="0,0,0,8">

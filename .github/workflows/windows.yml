@@ -19,6 +19,8 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
+      - name: Run application regression checks
+        run: dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
       - name: Build installer and update package
         shell: pwsh
         run: |
@@ -50,6 +52,10 @@ jobs:
     concurrency:
       group: release-${{ github.ref }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: release-notes
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: PrimeWatcher-Windows-x64
@@ -69,4 +75,9 @@ jobs:
           else
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Prime Watcher ${tag#v}" --generate-notes packages/*
           fi
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          notes="release-notes/${tag#v}.en.md"
+          notes_args=()
+          if [[ -s "$notes" ]]; then
+            notes_args=(--notes-file "$notes")
+          fi
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest "${notes_args[@]}"

@@ -90,12 +90,12 @@ internal sealed record DualSenseBattery(string Path, string Name, bool IsBluetoo
             2 => ChargingState.Full,
             _ => ChargingState.Unknown
         };
-        return new BatteryReading("", percent, Charging: charging);
+        return new BatteryReading("", percent, Charging: charging, IsTenPercentRange: percent < 100);
     }
 
     internal static int? BatteryPercent(byte status)
     {
-        // Partial charge is reported in 10-point ranges. Use the middle of the range.
+        // HID levels 0..9 mean 0–9%, 10–19%, …, 90–99%. Use midpoints for the strip, graph and threshold.
         int level = status & 0x0F;
         return (status >> 4) switch
         {
