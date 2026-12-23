@@ -54,7 +54,6 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         Watch(HidInterfaces, InterfaceProperties, DeviceInformationKind.DeviceInterface);
         foreach (string selector in gamepadSelectors)
             Watch(selector, InterfaceProperties, DeviceInformationKind.DeviceInterface);
-        ReceiverBatteries.Watch(Watch);
     }
 
     private void Watch(string selector, string[] properties, DeviceInformationKind kind)

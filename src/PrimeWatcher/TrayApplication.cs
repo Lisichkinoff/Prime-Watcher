@@ -236,12 +236,13 @@ internal sealed class TrayApplication : IDisposable
             appearance = ("offline", null, true);
         bool showAppIcon = settings.PinnedDevice is null
             || appearance is { Reading: null, Offline: false };
-        bool low = focus is not null && appearance.Reading?.IsLow(settings.LowChargeFor(focus.Device)) == true;
-        string nextIconKey = showAppIcon ? "app" : $"{appearance.Key}:{low}";
+        var color = focus is null ? IndicatorColor.Auto : settings.Indicators.ColorFor(appearance.Reading,
+            focus.IsCharging, focus.IsLastReading, settings.LowChargeFor(focus.Device));
+        string nextIconKey = showAppIcon ? "app" : $"{appearance.Key}:{color}";
         if (nextIconKey != iconKey)
         {
             var next = showAppIcon ? LoadAppIcon()
-                : TrayIcon.Create(appearance.Reading, appearance.Offline, focus?.IsLastReading == true, low);
+                : TrayIcon.Create(appearance.Reading, appearance.Offline, focus?.IsLastReading == true, color);
             try { tray.Icon = next; }
             catch
             {

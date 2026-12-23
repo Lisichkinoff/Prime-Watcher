@@ -24,16 +24,17 @@ internal static class TrayIcon
         return (state.IsLastReading ? $"last:{key}" : key, reading, false);
     }
 
-    public static Icon Create(BatteryReading? reading, bool offline, bool lastReading, bool lowCharge)
+    public static Icon Create(BatteryReading? reading, bool offline, bool lastReading, IndicatorColor color)
     {
         using var bitmap = new Bitmap(32, 32);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         Color tile = Color.FromArgb(0x36, 0x18, 0x4A);
+        var swatch = IndicatorSwatch.Resolve(color, light: false).Color;
         Color battery = offline || lastReading ? Color.FromArgb(0xB6, 0xAF, 0xC7)
-            : lowCharge ? Color.FromArgb(0xFF, 0xAD, 0xBD)
-            : Color.FromArgb(0xD1, 0xBF, 0xFF);
+            : color == IndicatorColor.Auto ? Color.FromArgb(0xD1, 0xBF, 0xFF)
+            : Color.FromArgb(swatch.R, swatch.G, swatch.B);
         using var background = new SolidBrush(tile);
         using var foreground = new SolidBrush(battery);
         graphics.FillRoundedRectangle(background, new RectangleF(1, 1, 30, 30), new SizeF(7, 7));

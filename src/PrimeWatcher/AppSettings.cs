@@ -19,6 +19,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     public string[] TaskbarHiddenDevices { get; init; } = [];
     public string[] TaskbarDeviceOrder { get; init; } = [];
     public int TaskbarLowCharge { get; init; } = 15;
+    public IndicatorOptions Indicators { get; init; } = new();
     public Dictionary<string, DeviceSettings> PerDevice { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public IndicatorPosition? TaskbarPosition { get; init; }
     public string? TaskbarMonitor { get; init; }
@@ -113,6 +114,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
             TaskbarDeviceOrder = (TaskbarDeviceOrder ?? []).Where(id => !string.IsNullOrWhiteSpace(id) && DeviceSample.IsStableId(id))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             TaskbarLowCharge = Math.Clamp(TaskbarLowCharge, 0, 100),
+            Indicators = (Indicators ?? new()).Normalize(),
             PerDevice = perDevice
         };
     }

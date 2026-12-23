@@ -38,8 +38,22 @@ internal partial class TrayPanel
         RenderHistoryCharts();
     }
 
+    private void RefreshForecast()
+    {
+        string? id = (HistoryDevice.SelectedItem as HistoryDeviceOption)?.Id;
+        var device = currentDevices.FirstOrDefault(item =>
+            string.Equals(item.Device.Id, id, StringComparison.OrdinalIgnoreCase));
+        var forecast = device is null ? null : BatteryForecast.ForDevice(device, currentTimeline, DateTimeOffset.UtcNow);
+        HistoryRemaining.Text = forecast;
+        ForecastNote.Text = forecast == BatteryForecast.Learning
+            ? "Нужно от 30 минут наблюдений и минимум два снижения заряда в сумме на 3 процентных пункта или больше."
+            : "Оценка по расходу за последние 7 дней. Время работы зависит от нагрузки.";
+        HistoryForecast.Visibility = forecast is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private void RenderHistoryCharts()
     {
+        RefreshForecast();
         HistoryCharts.Children.Clear();
         HistoryRangeEmpty.Visibility = Visibility.Collapsed;
         HistoryChargingLegend.Visibility = Visibility.Collapsed;

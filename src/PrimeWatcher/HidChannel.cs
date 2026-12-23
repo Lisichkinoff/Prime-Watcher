@@ -19,18 +19,20 @@ internal sealed class HidChannel : IDisposable
     private readonly FileStream stream;
     private readonly int outputLength;
     private readonly int featureLength;
+    private readonly bool allowFeature;
     public int InputLength { get; }
 
-    private HidChannel(string path, SafeFileHandle handle, HidCaps caps, FileAccess access)
+    private HidChannel(string path, SafeFileHandle handle, HidCaps caps, FileAccess access, bool allowFeature)
     {
         this.path = path;
         stream = new FileStream(handle, access, bufferSize: 0, isAsync: true);
         InputLength = caps.InputReportByteLength;
         outputLength = caps.OutputReportByteLength;
         featureLength = caps.FeatureReportByteLength;
+        this.allowFeature = allowFeature;
     }
 
-    public static HidChannel? Open(string path, int? outputLength = null)
+    public static HidChannel? Open(string path, int? outputLength = null, bool allowFeature = false)
     {
         bool canWrite = outputLength.HasValue;
         uint access = canWrite ? GenericRead | GenericWrite : GenericRead;
@@ -43,9 +45,11 @@ internal sealed class HidChannel : IDisposable
             {
                 if (HidP_GetCaps(data, out HidCaps caps) != 0x00110000
                     || caps.InputReportByteLength == 0
-                    || (canWrite && (caps.InputReportByteLength > 256 || caps.OutputReportByteLength != outputLength)))
+                    || (canWrite && (caps.InputReportByteLength > 256 || (caps.OutputReportByteLength != outputLength
+                        && !(allowFeature && caps.FeatureReportByteLength == outputLength)))))
                     return null;
-                var channel = new HidChannel(path, handle, caps, canWrite ? FileAccess.ReadWrite : FileAccess.Read);
+                var channel = new HidChannel(path, handle, caps, canWrite ? FileAccess.ReadWrite : FileAccess.Read,
+                    allowFeature && caps.FeatureReportByteLength == outputLength);
                 handle = null!;
                 return channel;
             }
@@ -83,12 +87,12 @@ internal sealed class HidChannel : IDisposable
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(timeout);
-        var output = new byte[outputLength];
+        var output = new byte[allowFeature ? featureLength : outputLength];
         command.CopyTo(output, 0);
         var input = new byte[InputLength];
         try
         {
-            await stream.WriteAsync(output, deadline.Token);
+            await SendAsync(output, deadline.Token);
             while (true)
             {
                 int length = await ReadAsync(input, deadline.Token);
@@ -102,6 +106,24 @@ internal sealed class HidChannel : IDisposable
         {
             return null;
         }
+    }
+
+    private async Task SendAsync(byte[] output, CancellationToken cancellation)
+    {
+        if (outputLength == output.Length)
+        {
+            try
+            {
+                await stream.WriteAsync(output, cancellation);
+                return;
+            }
+            // Some Cloud III receivers expose their read queries only as HID feature reports.
+            catch (IOException ex) when (allowFeature && (ex.HResult & 0xFFFF) == 1) { }
+        }
+        cancellation.ThrowIfCancellationRequested();
+        using var handle = CreateFile(path, GenericRead | GenericWrite, ShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+        if (!allowFeature || handle.IsInvalid || !HidD_SetFeature(handle, output, (uint)output.Length))
+            throw new IOException("HID feature request failed.");
     }
 
     public void Dispose() => stream.Dispose();
@@ -132,6 +154,10 @@ internal sealed class HidChannel : IDisposable
     [DllImport("hid.dll")]
     [return: MarshalAs(UnmanagedType.U1)]
     private static extern bool HidD_GetFeature(SafeFileHandle device, [In, Out] byte[] report, uint length);
+
+    [DllImport("hid.dll")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool HidD_SetFeature(SafeFileHandle device, [In] byte[] report, uint length);
 
     [DllImport("hid.dll")]
     private static extern int HidP_GetCaps(IntPtr data, out HidCaps caps);

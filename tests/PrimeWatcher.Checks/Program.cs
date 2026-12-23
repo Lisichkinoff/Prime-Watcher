@@ -20,6 +20,9 @@ internal static class Program
         {
             ("XInput slots do not retain charge", XInputSlots),
             ("G705 LIGHTSPEED discovery, HID++ queries and sleeping mouse", LogitechG705),
+            ("HyperX, SONiX and LIGHTSPEED match only known HID reports", ReceiverProfiles),
+            ("Runtime forecast ignores gaps, charging and ranges", Forecast),
+            ("Indicator options persist and respect thresholds", IndicatorCustomization),
             ("DualSense USB and Bluetooth reports preserve charge ranges", DualSenseReports),
             ("DualSense prefers reported percentages and fills missing levels", DualSenseSources),
             ("DualSense estimates stay labelled after restart", DualSenseHistory),
@@ -27,6 +30,7 @@ internal static class Program
             ("Timeline samples, stores and prunes charge", Timeline),
             ("Timeline and chart preserve missing measurements", TimelineGaps),
             ("Manual order controls indicator layout and capacity", IndicatorOrder),
+            ("Taskbar glyph and percentage share a visual centre at common DPI settings", IndicatorAlignment),
             ("History and reorder controls work in the tray panel", Panel)
         };
         int failures = 0;
@@ -113,6 +117,89 @@ internal static class Program
             "Sleeping mouse keeps its last level without an old charging flag.");
         legacy = true;
         Require(Query().Charge == "53%", "Standard battery query works when unified battery is absent.");
+    }
+
+    private static void ReceiverProfiles()
+    {
+        var headset = new UsbHidInterface("test", "HyperX Cloud III Wireless", 0x03F0, 0x05B7, 0xFF13, 1, 3);
+        Require(ReceiverBatteries.ProtocolForInterface(headset) == "HyperX Cloud III"
+            && ReceiverBatteries.ProtocolForInterface(headset with { UsagePage = 0x000B, Usage = 5 }) is null
+            && ReceiverBatteries.ProtocolForInterface(headset with { Product = 0x02CC }) is null,
+            "The original Cloud III receiver uses a dedicated collection separate from the S model.");
+        var packet = new byte[62];
+        packet[0] = 0x66;
+        packet[1] = 0x89;
+        packet[4] = 83;
+        Require(ReceiverBatteries.CloudIIILevel(packet) == null, "Reject sleeping headset data.");
+        packet[3] = 1;
+        Require(ReceiverBatteries.CloudIIILevel(packet) == 83 && ReceiverBatteries.CloudIIIStatus(packet) == null,
+            "A valid battery response is not a charging response.");
+        packet[1] = 0x0D;
+        Require(ReceiverBatteries.CloudIIILevel(packet) == 83 && ReceiverBatteries.CloudIIILevel(packet[..5]) == null,
+            "Alternate response id and truncated packets.");
+        packet[4] = 255;
+        Require(ReceiverBatteries.CloudIIILevel(packet) == null, "Reject invalid percentage.");
+        packet[1] = 0x0C;
+        packet[2] = 2;
+        Require(ReceiverBatteries.CloudIIIStatus(packet) == 2, "Read full charge status.");
+        foreach (ushort pid in new ushort[] { 0xC539, 0xC53A, 0xC53D, 0xC53F, 0xC541, 0xC545, 0xC54D })
+            Require(ReceiverBatteries.ProtocolForInterface(new("usb", "Logitech", 0x046D, pid, 0xFF00, 2, 2))
+                == "Logitech HID++", $"Supported LIGHTSPEED id {pid:X4}.");
+        var keyboard = new UsbHidInterface("test", "Air75 V2", 0x19F5, 0x3245, 0xFF60, 0x61, 1);
+        Require(ReceiverBatteries.ProtocolForInterface(keyboard) == "SONiX"
+            && ReceiverBatteries.ProtocolForInterface(keyboard with { Usage = 2 }) == null,
+            "Never query a different keyboard collection.");
+        var reply = ReceiverBatteries.SonixQuery();
+        Require(reply.Length == 33 && reply[^1] == 0x21 && ReceiverBatteries.SonixLevel(reply) == null,
+            "A keyboard echo is not 0%.");
+        reply[4] = 77;
+        Require(ReceiverBatteries.SonixLevel(reply) == 77, "Read the level after the zero report ID.");
+        reply[1] = 0xFF;
+        Require(ReceiverBatteries.SonixLevel(reply) == null, "Reject the unsupported command reply.");
+    }
+
+    private static void Forecast()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var reading = new BatteryReading("", 60);
+        var series = new BatteryTimelineSeries("mouse", "Mouse", "", 1,
+            Enumerable.Range(0, 13).Select(i => new BatteryTimelinePoint(now.AddMinutes(i * 5 - 60), 66 - i / 2)).ToArray());
+        Require(BatteryForecast.Estimate(series, reading, now) == TimeSpan.FromHours(10),
+            "Six points per hour and 60% remaining give about ten hours.");
+        var interrupted = series with { Points = [
+            new(now.AddMinutes(-125), 98), new(now.AddMinutes(-120), 76, Charging: true),
+            new(now.AddMinutes(-115), 90), new(now.AddMinutes(-110)), new(now.AddMinutes(-90), 70), .. series.Points] };
+        Require(BatteryForecast.Estimate(interrupted, reading, now) == TimeSpan.FromHours(10),
+            "Do not count drops across disconnects, charging or long pauses.");
+        Require(BatteryForecast.Estimate(series with { Points = series.Points[^5..] }, reading, now) == null
+            && BatteryForecast.Estimate(series, reading with { Charging = ChargingState.Charging }, now) == null
+            && BatteryForecast.Estimate(series, DualSenseBattery.DecodeReading(6)!, now) == null
+            && BatteryForecast.Estimate(series, reading, now.AddMinutes(11)) == null,
+            "Require sufficient history and a current percentage.");
+        var mouse = new DeviceHistory().Update([Sample("mouse", DeviceKind.Mouse, reading)], now).Single();
+        Require(BatteryForecast.ForDevice(mouse, [series], now) == "Осталось ≈ 10 ч"
+            && BatteryForecast.ForDevice(mouse, [series with { DeviceId = "other" }], now) == BatteryForecast.Learning
+            && BatteryForecast.ForDevice(mouse with { Connected = false }, [series], now) == null,
+            "Forecast follows the connected device only.");
+    }
+
+    private static void IndicatorCustomization()
+    {
+        var old = JsonSerializer.Deserialize<AppSettings>("{}")!.Normalize();
+        Require(old.Indicators == new IndicatorOptions(), "Older settings use defaults.");
+        var options = new IndicatorOptions { High = IndicatorColor.Lilac, IconSize = 22, FontSize = 17, Spacing = 24 };
+        var restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(old with { Indicators = options }))!.Normalize();
+        Require(restored.Indicators == options && (options with { IconSize = 500, FontSize = 0, Spacing = -1 }).Normalize()
+            is { IconSize: 22, FontSize: 10, Spacing: 4 }, "Options persist and invalid sizes get clamped.");
+        Require(options.ColorFor(new("", 25), false, false, 25) == IndicatorColor.Red
+            && options.ColorFor(new("", 50), false, false, 15) == IndicatorColor.Amber
+            && options.ColorFor(new("", 51), false, false, 15) == IndicatorColor.Lilac
+            && options.ColorFor(new("", 9), true, false, 15) == IndicatorColor.Blue
+            && options.ColorFor(new("", 9), false, true, 15) == IndicatorColor.Auto,
+            "Low threshold, midpoint, high, charging and saved states are distinct.");
+        Require(options.ItemWidth(true, true) > options.ItemWidth(true, false)
+            && options.ItemWidth(true, false) > old.Indicators.ItemWidth(true, false),
+            "The strip reserves more room for large values and ranges.");
     }
 
     private static void DualSenseReports()
@@ -318,6 +405,46 @@ internal static class Program
         Require(oneMouse.GetTaskbarDevices(mice).Single().Device.Id == otherMouse.Id, "One-per-type respects manual priority.");
     }
 
+    private static void IndicatorAlignment()
+    {
+        var devices = new DeviceHistory().Update([Sample("mouse", DeviceKind.Mouse, new BatteryReading("", 20))],
+            DateTimeOffset.UtcNow);
+        foreach (double scale in new[] { 1, 1.25, 1.5, 1.75, 2 })
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, UseLayoutRounding = true };
+            VisualTreeHelper.SetRootDpi(row, new DpiScale(scale, scale));
+            TaskbarIndicators.RenderPreview(row, devices, new AppSettings());
+            row.Background = Brushes.Transparent;
+            row.Measure(new Size(400, 60));
+            row.Arrange(new Rect(row.DesiredSize));
+            int width = (int)Math.Ceiling(row.ActualWidth * scale);
+            int height = (int)Math.Ceiling(row.ActualHeight * scale);
+            var bitmap = new RenderTargetBitmap(width, height, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            bitmap.Render(row);
+            var pixels = new byte[width * height * 4];
+            bitmap.CopyPixels(pixels, width * 4, 0);
+            var label = Descendants(row).OfType<TextBlock>().Single();
+            int split = (int)(label.TranslatePoint(new Point(-2, 0), row).X * scale);
+            double Midpoint(int left, int right)
+            {
+                int top = height, bottom = -1;
+                for (int y = 0; y < height; y++)
+                for (int x = left; x < right; x++)
+                    if (pixels[(y * width + x) * 4 + 3] > 90)
+                    {
+                        top = Math.Min(top, y);
+                        bottom = Math.Max(bottom, y);
+                    }
+                Require(top <= bottom, "Both parts of the indicator must render.");
+                return (top + bottom) / 2.0;
+            }
+            double glyph = Midpoint(0, split), text = Midpoint(split, width);
+            double centre = (height - 1) / 2.0;
+            Require(Math.Abs(glyph - text) <= 1 && Math.Abs(glyph - centre) <= 1 && Math.Abs(text - centre) <= 1,
+                $"At {scale:P0}, glyph {glyph} and text {text} should be within one pixel of centre {centre}.");
+        }
+    }
+
     private static void Panel()
     {
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -367,6 +494,16 @@ internal static class Program
 
         Click(Control<Button>("SettingsTab"));
         CheckPicker(Control<ComboBox>("TaskbarMonitor"));
+        CheckPicker(Control<ComboBox>("HighColor"));
+        Control<Slider>("IconSize").Value = 22;
+        Control<Slider>("ValueSize").Value = 17;
+        Control<Slider>("ItemSpacing").Value = 19;
+        Control<ComboBox>("HighColor").SelectedValue = IndicatorColor.Lilac;
+        Require(settings.Indicators is { IconSize: 22, FontSize: 17, Spacing: 19, High: IndicatorColor.Lilac }
+            && Descendants(Control<StackPanel>("IndicatorPreview")).OfType<TextBlock>().Any(label => label.FontSize == 17),
+            "Size and colour controls update settings and preview.");
+        Click(Control<Button>("ResetAppearance"));
+        Require(settings.Indicators == new IndicatorOptions(), "Reset restores only appearance defaults.");
         var slider = Control<Slider>("TaskbarLowCharge");
         slider.ApplyTemplate();
         Require(slider.Template.FindName("PART_Track", slider) is Track { Thumb: not null },

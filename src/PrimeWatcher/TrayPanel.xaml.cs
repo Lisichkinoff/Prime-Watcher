@@ -42,6 +42,8 @@ internal partial class TrayPanel : Window
     public TrayPanel()
     {
         InitializeComponent();
+        foreach (var picker in new[] { LowColor, MediumColor, HighColor, ChargingColor })
+            picker.ItemsSource = IndicatorSwatch.All;
         SizeChanged += (_, _) =>
         {
             if (IsVisible)
@@ -49,7 +51,8 @@ internal partial class TrayPanel : Window
         };
         PreviewKeyDown += (_, args) =>
         {
-            if (args.Key == Key.Escape && !HistoryDevice.IsDropDownOpen && !TaskbarMonitor.IsDropDownOpen)
+            if (args.Key == Key.Escape && !HistoryDevice.IsDropDownOpen && !TaskbarMonitor.IsDropDownOpen
+                && !LowColor.IsDropDownOpen && !MediumColor.IsDropDownOpen && !HighColor.IsDropDownOpen && !ChargingColor.IsDropDownOpen)
                 Hide();
         };
     }
@@ -63,14 +66,13 @@ internal partial class TrayPanel : Window
             || !ReferenceEquals(currentSettings.PerDevice, settings.PerDevice);
         currentSettings = settings;
         currentTimeline = timeline;
+        var now = DateTimeOffset.UtcNow;
         var rows = devices.Where(device => device.ShowInPanel)
             .OrderByDescending(device => device.HasCurrentReading)
             .Select(device => new Row(device.Device.Id, settings.DeviceName(device.Device), device.Charge,
-                device.Detail, device.Device.Kind,
+                device.Detail, BatteryForecast.ForDevice(device, timeline, now), device.Device.Kind,
                 string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase),
-                device.Device.HasStableIdentity, device.HasCurrentReading && device.Device.Readings.Any(reading =>
-                    reading.IsLow(settings.LowChargeFor(device.Device))),
-                device.IsCharging)).ToArray();
+                device.Device.HasStableIdentity, ChargeBrush(device, settings))).ToArray();
         if (Devices.ItemsSource is not Row[] current || !current.SequenceEqual(rows))
             Devices.ItemsSource = rows;
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -116,6 +118,19 @@ internal partial class TrayPanel : Window
             UpdateIndicatorPreview();
         if (historyChanged && HistoryView.IsVisible)
             RefreshHistory();
+        else if (HistoryView.IsVisible)
+            RefreshForecast();
+    }
+
+    private Brush ChargeBrush(DeviceState device, AppSettings settings)
+    {
+        if (!device.HasCurrentReading)
+            return (Brush)FindResource("Muted");
+        var reading = device.Device.Readings.OrderBy(value => value.Minimum ?? int.MaxValue).FirstOrDefault();
+        var color = settings.Indicators.ColorFor(reading, device.IsCharging, false, settings.LowChargeFor(device.Device));
+        if (!settings.Indicators.UseColors && device.IsCharging)
+            return (Brush)FindResource("Charging");
+        return color == IndicatorColor.Auto ? (Brush)FindResource("Accent") : IndicatorSwatch.Resolve(color, light: false);
     }
 
     public void SetOptions(AppSettings settings)
@@ -133,6 +148,15 @@ internal partial class TrayPanel : Window
         KeyboardOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Keyboard);
         GamepadOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Gamepad);
         TaskbarLowCharge.Value = settings.TaskbarLowCharge;
+        var options = settings.Indicators;
+        IconSize.Value = options.IconSize;
+        ValueSize.Value = options.FontSize;
+        ItemSpacing.Value = options.Spacing;
+        UseIndicatorColors.IsChecked = options.UseColors;
+        LowColor.SelectedValue = options.Low;
+        MediumColor.SelectedValue = options.Medium;
+        HighColor.SelectedValue = options.High;
+        ChargingColor.SelectedValue = options.Charging;
         ResetIndicatorPosition.IsEnabled = settings.TaskbarPosition is not null;
         SetMonitorOptions(settings.TaskbarMonitor);
         settingOptions = false;
@@ -167,7 +191,15 @@ internal partial class TrayPanel : Window
     private void UpdateIndicatorPreview()
     {
         bool hasPreview = TaskbarIndicators.RenderPreview(IndicatorPreview, currentDevices, currentSettings);
-        PreviewScroller.Visibility = hasPreview ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasPreview)
+        {
+            var sample = new DeviceHistory().Update([
+                new("example:headset", "Наушники", DeviceKind.Headset, "Пример", [new("", 86)]),
+                new("example:mouse", "Мышь", DeviceKind.Mouse, "Пример", [new("", 37)]),
+                new("example:keyboard", "Клавиатура", DeviceKind.Keyboard, "Пример", [new("", 9)])], DateTimeOffset.UtcNow);
+            TaskbarIndicators.RenderPreview(IndicatorPreview, sample,
+                currentSettings with { TaskbarHiddenKinds = [], TaskbarHiddenDevices = [] });
+        }
         PreviewEmpty.Visibility = hasPreview ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -439,6 +471,37 @@ internal partial class TrayPanel : Window
         option.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
     }
 
+    private void IndicatorSizeChanged(object sender, RoutedPropertyChangedEventArgs<double> args)
+    {
+        if (!settingOptions && IsInitialized)
+            SettingsChanged?.Invoke(settings => settings with
+            {
+                Indicators = settings.Indicators with
+                {
+                    IconSize = (int)IconSize.Value, FontSize = (int)ValueSize.Value, Spacing = (int)ItemSpacing.Value
+                }
+            });
+    }
+
+    private void IndicatorColorChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (!settingOptions && LowColor.SelectedValue is IndicatorColor low && MediumColor.SelectedValue is IndicatorColor medium
+            && HighColor.SelectedValue is IndicatorColor high && ChargingColor.SelectedValue is IndicatorColor charging)
+            SettingsChanged?.Invoke(settings => settings with
+            {
+                Indicators = settings.Indicators with { Low = low, Medium = medium, High = high, Charging = charging }
+            });
+    }
+
+    private void ColorModeChanged(object sender, RoutedEventArgs args) =>
+        SettingsChanged?.Invoke(settings => settings with
+        {
+            Indicators = settings.Indicators with { UseColors = UseIndicatorColors.IsChecked == true }
+        });
+
+    private void ResetAppearanceClicked(object sender, RoutedEventArgs args) =>
+        SettingsChanged?.Invoke(settings => settings with { Indicators = new() });
+
     private void TaskbarLowChargeChanged(object sender, RoutedPropertyChangedEventArgs<double> args)
     {
         if (!settingOptions)
@@ -483,10 +546,11 @@ internal partial class TrayPanel : Window
         GuideDismissed?.Invoke();
     }
 
-    private sealed record Row(string Id, string Name, string Charge, string Detail, DeviceKind Kind, bool IsPinned,
-        bool CanConfigure, bool IsLow, bool IsCharging)
+    private sealed record Row(string Id, string Name, string Charge, string Detail, string? Forecast, DeviceKind Kind, bool IsPinned,
+        bool CanConfigure, Brush ChargeBrush)
     {
         public Geometry Glyph => TaskbarIndicators.DeviceGlyph(Kind);
+        public bool HasForecast => Forecast is not null;
         public string PinLabel => IsPinned ? "Открепить" : "Закрепить";
         public string PinDescription => $"{PinLabel} {Name} в трее";
     }

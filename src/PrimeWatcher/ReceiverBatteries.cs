@@ -30,37 +30,47 @@ internal static class ReceiverBatteries
     private static readonly Receiver[] Receivers =
     [
         new("HyperX", 0x01C0, 1, 0x03F0, [0x02CC, 0x06BE], ReadHyperXAsync),
+        new("HyperX Cloud III", 0xFF13, 1, 0x03F0, [0x05B7, 0x0C9D, 0x0FCC], ReadCloudIIIAsync),
         new("ASUS ROG Delta II", 0xFF00, null, 0x0B05, [0x1AFA], ReadAsusDeltaIIAsync),
         new("CompX", 0xFF02, 2, 0x3554, [0xF506],
             (path, id, cancellation) => ReadVgnAsync(path, id, wired: true, cancellation)),
         new("CompX", 0xFF02, 2, 0x3554, [0xF503],
             (path, id, cancellation) => ReadVgnAsync(path, id, wired: false, cancellation)),
         new("VIA", 0xFF60, 0x61, 0x36B0, [0x3002], ReadViaKeyboardAsync),
+        Sonix(0x36B0, 0x3035, "CIDOO QK61"),
+        Sonix(0x36B0, 0x3122, "CIDOO QK104 Pro"),
+        Sonix(0x342D, 0xE479, "EPOMAKER P75"),
+        Sonix(0x342D, 0xE485, "Royal Kludge R75"),
+        Sonix(0x19F5, 0x3245, "NuPhy Air75 V2"),
+        Sonix(0x19F5, 0x32F5, "NuPhy Halo75 V2"),
         // Windows puts HID++ long reports (0x11, 20 bytes) on usage 2.
-        new("Logitech HID++", 0xFF00, 2, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC547, 0xC548], ReadLogitechAsync),
+        new("Logitech HID++", 0xFF00, 2, 0x046D,
+            [0xC52B, 0xC532, 0xC534, 0xC539, 0xC53A, 0xC53D, 0xC53F, 0xC541, 0xC545, 0xC547, 0xC548, 0xC54D],
+            ReadLogitechAsync),
         new("Logitech HID++", 0xFF00, 1, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync)
     ];
-
-    public static void Watch(Action<string, string[], DeviceInformationKind> add)
-    {
-        foreach (Receiver receiver in Receivers)
-        foreach (ushort product in receiver.Products)
-            add(receiver.Selector(product), Properties, DeviceInformationKind.DeviceInterface);
-    }
 
     public static async Task<ReceiverSnapshot> ReadAsync(CancellationToken cancellation,
         IEnumerable<(Guid Container, UsbHidInterface Usb)> interfaces)
     {
-        var tasks = Receivers.SelectMany(receiver => receiver.Products.Select(product =>
-            DiscoverAsync(receiver, product, cancellation)));
-        var endpoints = (await Task.WhenAll(tasks)).SelectMany(items => items).ToList();
-        // Use the enumerated HID name, even if the PnP mouse is just "USB Receiver".
-        foreach (var (container, usb) in interfaces.Where(item => IsG705(item.Usb)))
+        // Reuse the HID inventory already collected for diagnostics. Keep receiver order
+        // so the long HID++ collection is always tried before the short one.
+        var inventory = interfaces.ToArray();
+        var endpoints = new List<Endpoint>();
+        foreach (var receiver in Receivers)
+        foreach (var (container, usb) in inventory)
+            if (receiver.Matches(usb))
+                endpoints.Add(new Endpoint(receiver, usb.Path, container, IsG705(usb)));
+
+        // Older Windows drivers may omit HID metadata. Use targeted selectors in that case.
+        if (inventory.Length == 0 || inventory.Any(item => item.Usb.UsagePage == null || item.Usb.Usage == null))
         {
-            endpoints.RemoveAll(item => item.Path.Equals(usb.Path, StringComparison.OrdinalIgnoreCase));
-            var lightspeed = Receivers.Single(receiver => receiver.Vendor == usb.Vendor && receiver.Usage == usb.Usage
-                && receiver.Products.Contains(usb.Product));
-            endpoints.Add(new Endpoint(lightspeed, usb.Path, container, G705: true));
+            var tasks = Receivers.SelectMany(receiver => receiver.Products.Select(product =>
+                DiscoverAsync(receiver, product, cancellation)));
+            var known = endpoints.Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var endpoint in (await Task.WhenAll(tasks)).SelectMany(items => items))
+                if (known.Add(endpoint.Path))
+                    endpoints.Add(endpoint);
         }
         var groups = endpoints.GroupBy(item => item.Container == Guid.Empty
             ? item.Path : item.Container.ToString(), StringComparer.OrdinalIgnoreCase);
@@ -100,8 +110,8 @@ internal static class ReceiverBatteries
             results.Select(result => result.Container).Where(id => id != Guid.Empty).ToHashSet(), reportedProbes);
     }
 
-    internal static string? ProtocolFor(ushort vendor, ushort product) =>
-        Receivers.FirstOrDefault(receiver => receiver.Vendor == vendor && receiver.Products.Contains(product))?.Protocol;
+    internal static string? ProtocolForInterface(UsbHidInterface usb) =>
+        Receivers.FirstOrDefault(receiver => receiver.Matches(usb))?.Protocol;
 
     private static async Task<Endpoint[]> DiscoverAsync(Receiver receiver, ushort product, CancellationToken cancellation)
     {
@@ -109,6 +119,30 @@ internal static class ReceiverBatteries
             DeviceInformationKind.DeviceInterface, cancellation);
         return items.Select(item => new Endpoint(receiver, item.Id, WindowsDevices.ContainerId(item))).ToArray();
     }
+
+    private static async Task<DeviceSample[]?> ReadCloudIIIAsync(string path, string id, CancellationToken cancellation)
+    {
+        // The Cloud III and Cloud III S use different HID collections and commands.
+        using var channel = HidChannel.Open(path, 62, allowFeature: true);
+        if (channel is null || channel.InputLength != 62)
+            return null;
+        var level = await channel.ExchangeAsync([0x66, 0x89],
+            (data, length) => CloudIIILevel(data.AsSpan(0, length)) != null, TimeSpan.FromMilliseconds(750), cancellation);
+        if (level is null)
+            return null;
+        var status = await ReadHeadsetChargingAsync(channel, [0x66, 0x8A],
+            (data, length) => CloudIIIStatus(data.AsSpan(0, length)) != null, cancellation);
+        var reading = HyperXBatteryReading(CloudIIILevel(level), CloudIIIStatus(status))!;
+        return [new($"windows:{id}:Headset", "HyperX Cloud III Wireless", DeviceKind.Headset,
+            "USB 2,4 ГГц", [reading], Wireless: true)];
+    }
+
+    internal static byte? CloudIIILevel(ReadOnlySpan<byte> report) =>
+        report.Length == 62 && report[0] == 0x66 && report[1] is 0x89 or 0x0D
+        && (report[2] != 0 || report[3] != 0) && report[4] <= 100 ? report[4] : null;
+
+    internal static byte? CloudIIIStatus(ReadOnlySpan<byte> report) =>
+        report.Length == 62 && report[0] == 0x66 && report[1] is 0x8A or 0x0C && report[2] <= 2 ? report[2] : null;
 
     private static async Task<DeviceSample[]?> ReadHyperXAsync(string path, string id, CancellationToken cancellation)
     {
@@ -203,6 +237,37 @@ internal static class ReceiverBatteries
 
     private static BatteryReading VgnBatteryReading(byte[] report) =>
         new("", report[6], Charging: report[7] == 1 ? ChargingState.Charging : ChargingState.Unknown);
+
+    private static Receiver Sonix(ushort vendor, ushort product, string model) =>
+        new("SONiX", 0xFF60, 0x61, vendor, [product],
+            (path, id, cancellation) => ReadSonixAsync(path, id, model, cancellation));
+
+    internal static byte[] SonixQuery()
+    {
+        var query = new byte[33];
+        query[1] = 0x20;
+        query[2] = 0x01;
+        query[^1] = 0x21; // Sum of the 31 data bytes.
+        return query;
+    }
+
+    internal static byte? SonixLevel(ReadOnlySpan<byte> report)
+    {
+        // Windows prefixes the 32-byte payload with report ID zero.
+        // Zero means the keyboard did not respond, including an echo of the query.
+        return report.Length == 33 && report is [0, 0x20, 1, 0, > 0 and <= 100, ..] ? report[4] : null;
+    }
+
+    private static async Task<DeviceSample[]?> ReadSonixAsync(string path, string id, string model, CancellationToken cancellation)
+    {
+        using var channel = HidChannel.Open(path, 33);
+        if (channel is null || channel.InputLength != 33)
+            return null;
+        var reply = await channel.ExchangeAsync(SonixQuery(),
+            (data, length) => SonixLevel(data.AsSpan(0, length)) != null, TimeSpan.FromMilliseconds(750), cancellation);
+        return reply is null ? null : [new($"windows:{id}:Keyboard", model, DeviceKind.Keyboard,
+            "USB 2,4 ГГц", [new("", SonixLevel(reply))], Wireless: true)];
+    }
 
     private static async Task<DeviceSample[]?> ReadViaKeyboardAsync(string path, string id, CancellationToken cancellation)
     {
@@ -371,6 +436,9 @@ internal static class ReceiverBatteries
     private sealed record Receiver(string Protocol, ushort Page, ushort? Usage, ushort Vendor, ushort[] Products,
         Func<string, string, CancellationToken, Task<DeviceSample[]?>> Read)
     {
+        public bool Matches(UsbHidInterface usb) => usb.Vendor == Vendor && Products.Contains(usb.Product)
+            && usb.UsagePage == Page && (Usage == null || usb.Usage == Usage);
+
         public string Selector(ushort product)
         {
             if (Usage is ushort usage)

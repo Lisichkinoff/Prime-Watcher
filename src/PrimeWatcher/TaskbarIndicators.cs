@@ -20,8 +20,6 @@ namespace PrimeWatcher;
 
 internal sealed class TaskbarIndicators : Window
 {
-    private const double ValueItemWidth = 72;
-    private const double IconItemWidth = 30;
     private const double RowHeight = 30;
     private const int NoSize = 0x0001;
     private const int NoMove = 0x0002;
@@ -42,16 +40,16 @@ internal sealed class TaskbarIndicators : Window
         [DeviceKind.Keyboard] = Geometry.Parse("M1,4 H15 V12 H1 Z M4,7 H5 M7,7 H8 M10,7 H11 M4,9 H5 M7,9 H12"),
         [DeviceKind.Gamepad] = Geometry.Parse("M5,4 H11 C14,4 15,8 15,11 C15,13 13,13 12,12 L10,10 H6 L4,12 C3,13 1,13 1,11 C1,8 2,4 5,4 Z M5,6 V9 M3.5,7.5 H6.5 M10,7.5 H10.2 M12.5,7.5 H12.7")
     };
-    private static readonly Brush LightLowCharge = FrozenBrush(0xA7, 0x19, 0x2B);
-    private static readonly Brush DarkLowCharge = FrozenBrush(0xFF, 0x68, 0x6D);
     // The layered window needs an opaque hit surface while the strip is movable.
     private static readonly Brush DragSurface = FrozenBrush(0x32, 0x2A, 0x46);
-    private static readonly Brush DarkCharging = FrozenBrush(0x82, 0xE4, 0xAA);
-    private static readonly Brush LightCharging = FrozenBrush(0x0C, 0x69, 0x36);
     private static readonly Effect DarkOutline = IconShadow(Colors.Black);
     private static readonly Effect LightOutline = IconShadow(Colors.White);
 
-    private readonly StackPanel row = new() { Orientation = Orientation.Horizontal, IsHitTestVisible = false };
+    private readonly StackPanel row = new()
+    {
+        Orientation = Orientation.Horizontal, IsHitTestVisible = false, UseLayoutRounding = true,
+        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
+    };
     private readonly DispatcherTimer layoutTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer orderTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly DispatcherTimer dragTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
@@ -82,7 +80,9 @@ internal sealed class TaskbarIndicators : Window
     private bool renderedFloating;
     private double renderedWidth;
     private bool dragging;
-    private double itemWidth = ValueItemWidth;
+    private double itemWidth;
+    private IndicatorOptions options = new();
+    private IndicatorOptions? renderedOptions;
     private int unavailableReads;
 
     public TaskbarIndicators()
@@ -178,7 +178,8 @@ internal sealed class TaskbarIndicators : Window
         floatingPosition = settings.TaskbarPosition;
         selectedMonitor = settings.TaskbarMonitor;
         indicators = GetIndicators(devices, settings);
-        itemWidth = ItemWidth(indicators, settings.TaskbarShowValues);
+        options = settings.Indicators;
+        itemWidth = ItemWidth(indicators, settings);
 
         if (!enabled || indicators.Length == 0)
         {
@@ -316,9 +317,12 @@ internal sealed class TaskbarIndicators : Window
         int width = PixelWidth(layout.Scale);
         int height = PixelHeight(layout.Scale);
         int x = layout.Right - width;
-        int y = layout.Top + (layout.Height - height) / 2;
+        int y = layout.Top + (layout.Height - height + 1) / 2;
         placed = layout;
-        if (!showOverFullscreen && TryDock(layout.Taskbar, x, y, width, height))
+        // Start can put Explorer above ordinary topmost windows. Keep the strip in the
+        // taskbar's own window hierarchy unless a full-screen app needs an overlay.
+        bool overlay = showOverFullscreen && StartOrSearchWindow() == IntPtr.Zero && TaskbarLayout.IsFullscreen(screen);
+        if (!overlay && TryDock(layout.Taskbar, x, y, width, height))
         {
             if (orderTimer.IsEnabled)
                 StopTrackingOrder();
@@ -448,13 +452,14 @@ internal sealed class TaskbarIndicators : Window
 
         bool contrastChanged = highContrast != SystemParameters.HighContrast;
         highContrast = SystemParameters.HighContrast;
-        if (force || renderedWidth != itemWidth || renderedLight != light || renderedFloating != floating
+        if (force || renderedOptions != options || renderedWidth != itemWidth || renderedLight != light || renderedFloating != floating
             || contrastChanged || !shown.SequenceEqual(visible))
         {
             renderedLight = light;
             renderedFloating = floating;
             renderedWidth = itemWidth;
-            DrawRow(row, visible, itemWidth, light, floating, MoveMode);
+            renderedOptions = options;
+            DrawRow(row, visible, itemWidth, options, light, floating, MoveMode);
             shown = visible;
         }
         return true;
@@ -603,14 +608,15 @@ internal sealed class TaskbarIndicators : Window
             bool selected = string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
             string? value = !settings.TaskbarShowValues ? null : appearance.Reading?.Percent is not null ? appearance.Reading.Text
                 : appearance.Reading?.Level is BatteryLevel level ? LevelSymbol(level) : "—";
-            bool low = appearance.Reading?.IsLow(settings.LowChargeFor(device.Device)) == true;
+            var color = settings.Indicators.ColorFor(appearance.Reading, device.IsCharging, device.IsLastReading,
+                settings.LowChargeFor(device.Device));
             return new Indicator(device.Device.Kind, value,
                 $"{settings.DeviceName(device.Device)} · {device.Charge} · {device.Detail}",
-                selected, device.IsLastReading, low, device.IsCharging, settings.TaskbarOrderIndex(device.Device.Id));
+                selected, device.IsLastReading, color, device.IsCharging, settings.TaskbarOrderIndex(device.Device.Id));
         }).ToArray();
 
-    private static double ItemWidth(Indicator[] items, bool showValues) =>
-        !showValues ? IconItemWidth : items.Any(item => item.Value?.Length > 4) ? 88 : ValueItemWidth;
+    private static double ItemWidth(Indicator[] items, AppSettings settings) =>
+        settings.Indicators.ItemWidth(settings.TaskbarShowValues, items.Any(item => item.Value?.Length > 4));
 
     internal static Indicator[] VisibleIndicators(Indicator[] source, int capacity) =>
         source.OrderBy(item => item.Order).ThenByDescending(item => item.Selected).ThenBy(item => item.Kind)
@@ -621,73 +627,85 @@ internal sealed class TaskbarIndicators : Window
         var visible = VisibleIndicators(GetIndicators(devices, settings), int.MaxValue);
         bool floating = settings.TaskbarPosition is not null;
         bool light = !floating && TaskbarLayout.ReadLightTheme();
-        var state = new PreviewState(light, floating, SystemParameters.HighContrast, settings.TaskbarShowValues);
+        var state = new PreviewState(light, floating, SystemParameters.HighContrast, settings.TaskbarShowValues, settings.Indicators);
         if (preview.Tag is not ValueTuple<PreviewState, Indicator[]> previous
             || previous.Item1 != state || !previous.Item2.SequenceEqual(visible))
         {
             preview.Tag = (state, visible);
             preview.Background = state.HighContrast ? SystemColors.WindowBrush : light ? Brushes.WhiteSmoke : DragSurface;
-            DrawRow(preview, visible, ItemWidth(visible, settings.TaskbarShowValues), light, floating);
+            DrawRow(preview, visible, ItemWidth(visible, settings), settings.Indicators, light, floating);
         }
         return visible.Length > 0;
     }
 
-    private static void DrawRow(StackPanel target, Indicator[] visible, double width, bool light, bool floating,
+    private static void DrawRow(StackPanel target, Indicator[] visible, double width, IndicatorOptions options, bool light, bool floating,
         bool moving = false)
     {
         bool highContrast = SystemParameters.HighContrast;
         bool lightSurface = highContrast ? SystemColors.WindowColor.G > 127 : light && !moving;
         var foreground = highContrast ? SystemColors.WindowTextBrush : lightSurface ? Brushes.Black : Brushes.White;
-        var lowCharge = lightSurface ? LightLowCharge : DarkLowCharge;
-        var charging = highContrast ? foreground : lightSurface ? LightCharging : DarkCharging;
+        var charging = highContrast ? foreground : IndicatorSwatch.Resolve(
+            options.UseColors ? options.Charging : IndicatorColor.Green, lightSurface);
         target.Effect = floating && !moving ? lightSurface ? LightOutline : DarkOutline : null;
         target.Children.Clear();
         foreach (var indicator in visible)
-            target.Children.Add(CreateItem(indicator, indicator.Low && !highContrast ? lowCharge : foreground,
-                charging, width));
+            target.Children.Add(CreateItem(indicator, highContrast ? foreground : IndicatorSwatch.Resolve(indicator.Color, lightSurface),
+                charging, width, options));
     }
 
-    private static FrameworkElement CreateItem(Indicator indicator, Brush foreground, Brush charging, double width)
+    private static FrameworkElement CreateItem(Indicator indicator, Brush foreground, Brush charging, double width, IndicatorOptions options)
     {
-        var item = new StackPanel
+        var item = new Grid
         {
             Width = width,
             Height = RowHeight,
-            Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent,
-            ToolTip = indicator.Description
+            ToolTip = indicator.Description,
+            Opacity = indicator.LastReading ? 0.72 : 1
         };
         AutomationProperties.SetName(item, indicator.Description);
+        var group = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Height = RowHeight,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        item.Children.Add(group);
         var glyph = new Grid
         {
-            Width = 16,
-            Height = 16,
-            Margin = indicator.Value is null ? new Thickness(7, 0, 7, 0) : new Thickness(4, 0, 5, 0),
+            Width = options.IconSize,
+            Height = options.IconSize,
+            Margin = new Thickness(0, 0, indicator.Value is null ? 0 : 6, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
         glyph.Children.Add(new Path
         {
             Data = DeviceGlyph(indicator.Kind),
             Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             Stroke = foreground,
-            StrokeThickness = 1.25,
+            StrokeThickness = Math.Max(1, options.IconSize * 1.25 / 16),
             StrokeLineJoin = PenLineJoin.Round,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round
         });
-        item.Children.Add(glyph);
+        group.Children.Add(glyph);
         if (indicator.Value is not null)
         {
-            item.Children.Add(new TextBlock
+            group.Children.Add(new TextBlock
             {
                 Text = indicator.Value,
                 Foreground = foreground,
-                FontSize = 13,
+                FontSize = options.FontSize,
                 FontFamily = new FontFamily("Segoe UI"),
                 FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                Opacity = indicator.LastReading ? 0.72 : 1
+                // Centre the visible Segoe UI digits with the glyph, accounting for line spacing.
+                UseLayoutRounding = false,
+                Margin = new Thickness(0, 0, 0, 2.0 * options.FontSize / 13),
+                VerticalAlignment = VerticalAlignment.Center
             });
         }
         if (indicator.Charging)
@@ -705,7 +723,7 @@ internal sealed class TaskbarIndicators : Window
                 glyph.Children.Add(bolt);
             }
             else
-                item.Children.Add(bolt);
+                group.Children.Add(bolt);
         }
         return item;
     }
@@ -749,8 +767,8 @@ internal sealed class TaskbarIndicators : Window
 
     private static readonly Geometry ChargingGlyph = Geometry.Parse("M 4,0 L 0,5 3,5 2,9 6,3 3,3 Z");
     internal sealed record Indicator(DeviceKind Kind, string? Value, string Description, bool Selected, bool LastReading,
-        bool Low, bool Charging, int Order);
-    private sealed record PreviewState(bool Light, bool Floating, bool HighContrast, bool ShowValues);
+        IndicatorColor Color, bool Charging, int Order);
+    private sealed record PreviewState(bool Light, bool Floating, bool HighContrast, bool ShowValues, IndicatorOptions Options);
 
     private delegate void WinEventCallback(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
         uint eventThread, uint eventTime);

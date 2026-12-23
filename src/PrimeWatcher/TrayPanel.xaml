@@ -14,6 +14,22 @@
             <ResourceDictionary Source="PanelControls.xaml" />
         </ResourceDictionary.MergedDictionaries>
         <BooleanToVisibilityConverter x:Key="VisibleWhenTrue" />
+        <Style x:Key="ColorPicker" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="SelectedValuePath" Value="Id" />
+            <Setter Property="TextSearch.TextPath" Value="Name" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="11" Height="11" Fill="{Binding Dark}" Margin="0,0,7,0" />
+                            <TextBlock Text="{Binding Name}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+            <EventSetter Event="SelectionChanged" Handler="IndicatorColorChanged" />
+        </Style>
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="CornerRadius" Value="13" />
             <Setter Property="Padding" Value="12" />
@@ -315,21 +331,11 @@
                                                 <TextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap"
                                                            Margin="0,2,0,0" Foreground="{StaticResource Muted}" />
                                                 <TextBlock Text="{Binding Charge}" Margin="0,5,0,0" FontWeight="SemiBold"
-                                                           TextWrapping="Wrap">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{StaticResource Accent}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsLow}" Value="True">
-                                                                    <Setter Property="Foreground" Value="#FF9BAD" />
-                                                                </DataTrigger>
-                                                                <DataTrigger Binding="{Binding IsCharging}" Value="True">
-                                                                    <Setter Property="Foreground" Value="{StaticResource Charging}" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
+                                                           Foreground="{Binding ChargeBrush}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Forecast}" FontSize="12" Margin="0,3,0,0"
+                                                           Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                                           Visibility="{Binding HasForecast, Converter={StaticResource VisibleWhenTrue}}"
+                                                           ToolTip="По истории за 7 дней. Нужно от 30 минут наблюдений и минимум два снижения заряда суммарно на 3%." />
                                             </StackPanel>
                                             <StackPanel Grid.Column="2" Margin="9,0,0,0" VerticalAlignment="Center">
                                                 <Button FontSize="12" Content="{Binding PinLabel}" Tag="{Binding Id}"
@@ -368,6 +374,12 @@
                                             Content="7 дней" Click="HistoryWeekClicked" />
                                 </UniformGrid>
                             </Border>
+                            <StackPanel x:Name="HistoryForecast" Visibility="Collapsed" Margin="0,0,0,10">
+                                <TextBlock x:Name="HistoryRemaining" FontWeight="SemiBold" Foreground="{StaticResource Accent}"
+                                           TextWrapping="Wrap" />
+                                <TextBlock x:Name="ForecastNote"
+                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0" />
+                            </StackPanel>
                             <TextBlock x:Name="HistoryRangeEmpty" Text="За этот период показаний нет."
                                        Foreground="{StaticResource Muted}" Visibility="Collapsed" TextWrapping="Wrap" />
                             <StackPanel x:Name="HistoryCharts" />
@@ -486,15 +498,78 @@
                                     <Slider x:Name="TaskbarLowCharge" Minimum="0" Maximum="100" TickFrequency="1"
                                             LargeChange="5" IsSnapToTickEnabled="True" AutomationProperties.Name="Порог низкого заряда"
                                             ValueChanged="TaskbarLowChargeChanged" />
-                                    <TextBlock Text="Предпросмотр полосы" FontWeight="SemiBold"
-                                               Foreground="{StaticResource Muted}" Margin="0,10,0,3" />
-                                    <ScrollViewer x:Name="PreviewScroller" HorizontalScrollBarVisibility="Auto"
-                                                  VerticalScrollBarVisibility="Disabled">
-                                        <StackPanel x:Name="IndicatorPreview" Orientation="Horizontal"
-                                                    HorizontalAlignment="Left" />
-                                    </ScrollViewer>
-                                    <TextBlock x:Name="PreviewEmpty" Text="Нет устройств для показа."
-                                               Foreground="{StaticResource Muted}" FontSize="12" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <Button x:Name="ResetAppearance" Content="Сбросить" DockPanel.Dock="Right" FontSize="12"
+                                            Padding="9,4" Click="ResetAppearanceClicked" />
+                                    <TextBlock Text="Вид индикаторов" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                </DockPanel>
+                                <Border Background="{StaticResource Field}" CornerRadius="9" Padding="2,8" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <ScrollViewer x:Name="PreviewScroller" HorizontalScrollBarVisibility="Auto"
+                                                      VerticalScrollBarVisibility="Disabled">
+                                            <StackPanel x:Name="IndicatorPreview" Orientation="Horizontal"
+                                                        HorizontalAlignment="Center" UseLayoutRounding="True" />
+                                        </ScrollViewer>
+                                        <TextBlock x:Name="PreviewEmpty" Text="Пример · нет устройств для показа"
+                                                   HorizontalAlignment="Center" Margin="0,4,0,0"
+                                                   Foreground="{StaticResource Muted}" FontSize="12" />
+                                    </StackPanel>
+                                </Border>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="86" />
+                                        <ColumnDefinition />
+                                        <ColumnDefinition Width="34" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="32" />
+                                        <RowDefinition Height="32" />
+                                        <RowDefinition Height="32" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="Значки" />
+                                    <Slider x:Name="IconSize" Grid.Column="1" Minimum="12" Maximum="22" TickFrequency="1"
+                                            IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Размер значков" />
+                                    <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=IconSize}" />
+                                    <TextBlock Grid.Row="1" VerticalAlignment="Center" FontSize="13" Text="Шрифт" />
+                                    <Slider x:Name="ValueSize" Grid.Row="1" Grid.Column="1" Minimum="10" Maximum="17" TickFrequency="1"
+                                            IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Размер шрифта" />
+                                    <TextBlock Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=ValueSize}" />
+                                    <TextBlock Grid.Row="2" VerticalAlignment="Center" FontSize="13" Text="Интервал" />
+                                    <Slider x:Name="ItemSpacing" Grid.Row="2" Grid.Column="1" Minimum="4" Maximum="24" TickFrequency="1"
+                                            IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Интервал между устройствами" />
+                                    <TextBlock Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=ItemSpacing}" />
+                                </Grid>
+                                <Border Height="1" Margin="0,10,0,8" Background="{StaticResource PanelLine}" />
+                                <CheckBox x:Name="UseIndicatorColors" Content="Цвет по уровню заряда" Click="ColorModeChanged" />
+                                <StackPanel Visibility="{Binding IsChecked, ElementName=UseIndicatorColors, Converter={StaticResource VisibleWhenTrue}}">
+                                    <UniformGrid Columns="2">
+                                        <StackPanel Margin="0,5,5,0">
+                                            <Label Content="Низкий" Target="{Binding ElementName=LowColor}" Foreground="{StaticResource Muted}" FontSize="12" Padding="0,0,0,4" />
+                                            <ComboBox x:Name="LowColor" Style="{StaticResource ColorPicker}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="5,5,0,0">
+                                            <Label Content="Средний" Target="{Binding ElementName=MediumColor}" Foreground="{StaticResource Muted}" FontSize="12" Padding="0,0,0,4" />
+                                            <ComboBox x:Name="MediumColor" Style="{StaticResource ColorPicker}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,10,5,0">
+                                            <Label Content="Высокий" Target="{Binding ElementName=HighColor}" Foreground="{StaticResource Muted}" FontSize="12" Padding="0,0,0,4" />
+                                            <ComboBox x:Name="HighColor" Style="{StaticResource ColorPicker}" />
+                                        </StackPanel>
+                                        <StackPanel Margin="5,10,0,0">
+                                            <Label Content="Зарядка" Target="{Binding ElementName=ChargingColor}" Foreground="{StaticResource Muted}" FontSize="12" Padding="0,0,0,4" />
+                                            <ComboBox x:Name="ChargingColor" Style="{StaticResource ColorPicker}" />
+                                        </StackPanel>
+                                    </UniformGrid>
+                                    <TextBlock Text="Низкий заряд определяется заданным порогом. Выше порога и до 50% — средний, далее — высокий."
+                                               Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,9,0,0" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>

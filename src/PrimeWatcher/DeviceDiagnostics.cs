@@ -44,7 +44,7 @@ internal sealed record UsbInterfaceDiagnostic(string Name, string Vid, string Pi
 
     public static UsbInterfaceDiagnostic Create(UsbHidInterface device, ReceiverProbe? probe)
     {
-        string? protocol = probe?.Protocol ?? ReceiverBatteries.ProtocolFor(device.Vendor, device.Product);
+        string? protocol = probe?.Protocol ?? ReceiverBatteries.ProtocolForInterface(device);
         return new UsbInterfaceDiagnostic(device.Name, $"{device.Vendor:X4}", $"{device.Product:X4}",
             device.UsagePage?.ToString("X4"), device.Usage?.ToString("X4"), device.InterfaceNumber?.ToString("X2"),
             protocol, probe?.Result ?? (protocol is null ? "NoReceiverProtocol" : "NotProbed"));
