@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PrimeWatcher;
@@ -17,6 +19,7 @@ internal static class Program
         var checks = new (string Name, Action Run)[]
         {
             ("XInput slots do not retain charge", XInputSlots),
+            ("G705 LIGHTSPEED discovery, HID++ queries and sleeping mouse", LogitechG705),
             ("DualSense USB and Bluetooth reports preserve charge ranges", DualSenseReports),
             ("DualSense prefers reported percentages and fills missing levels", DualSenseSources),
             ("DualSense estimates stay labelled after restart", DualSenseHistory),
@@ -60,6 +63,58 @@ internal static class Program
             "Another gamepad cannot inherit charge from the previous connection.");
     }
 
+    private static void LogitechG705()
+    {
+        var usb = UsbHidInterface.FromInstance("test", @"USB\VID_046D&PID_C547&MI_02\test", "G705", 0xFF00, 2)!;
+        Require(ReceiverBatteries.IsG705(usb) && !ReceiverBatteries.IsG705(usb with { Usage = 1 })
+            && !ReceiverBatteries.IsG705(usb with { Name = "USB Receiver" })
+            && !ReceiverBatteries.IsG705(usb with { Product = 0xC548 })
+            && UsbInterfaceDiagnostic.Create(usb, null).Protocol == "Logitech HID++",
+            "The long report interface is recognised without labelling other receivers G705.");
+        var mouse = ReceiverBatteries.WithG705("test", null).Single();
+        var history = new DeviceHistory();
+        var now = DateTimeOffset.UtcNow;
+        var asleep = history.Update([mouse], now).Single();
+        Require(asleep.ShowInPanel && !asleep.HasCurrentReading && asleep.Detail.Contains("приёмник"),
+            "The receiver remains visible without inventing a charge or connection.");
+
+        bool legacy = false;
+        Task<byte[]?> Exchange(byte[] request, Func<byte[], int, bool> matches)
+        {
+            Require(request[0] == 0x11 && request[1] == 1, "Use a long report addressed to the paired mouse.");
+            byte[]? payload = request[2..] switch
+            {
+                [0, 0x0D, 0, 5] => null, // Name lookup timed out.
+                [0, 0x0D, 0x10, 4] => legacy ? [0, 0, 0] : [8, 0, 0],
+                [8, 0x0D, 0, 0] => [0, 3, 0],
+                [8, 0x1D, 0, 0] => [67, 4, 1],
+                [0, 0x0D, 0x10, 0] => [6, 0, 0],
+                [6, 0x0D, 0, 0] => [53, 50, 0],
+                _ => throw new InvalidOperationException("Unexpected HID++ query.")
+            };
+            if (payload is null)
+                return Task.FromResult<byte[]?>(null);
+            byte[] reply = new byte[20];
+            Array.Copy(request, reply, 4);
+            payload.CopyTo(reply, 4);
+            Require(matches(reply, 20) && !matches(reply, 6), "Match only complete replies.");
+            reply[1]++;
+            Require(!matches(reply, 20), "Ignore other slots.");
+            reply[1]--;
+            return Task.FromResult<byte[]?>(reply);
+        }
+        DeviceSample Query() => ReceiverBatteries.WithG705("test",
+            ReceiverBatteries.QueryLogitechAsync("test", true, Exchange).GetAwaiter().GetResult()).Single();
+        var active = history.Update([Query()], now.AddSeconds(1)).Single();
+        Require(active.Device.Id == mouse.Id && active.IsCharging && active.Charge.Contains("67%"),
+            "The mouse updates in place with a live unified battery reading.");
+        var sleeping = history.Update([mouse], now.AddSeconds(2)).Single();
+        Require(sleeping.IsLastReading && !sleeping.IsCharging && sleeping.Charge.Contains("67%"),
+            "Sleeping mouse keeps its last level without an old charging flag.");
+        legacy = true;
+        Require(Query().Charge == "53%", "Standard battery query works when unified battery is absent.");
+    }
+
     private static void DualSenseReports()
     {
         foreach (string product in new[] { "0CE6", "0DF2" })
@@ -87,7 +142,7 @@ internal static class Program
         {
             var discharge = DualSenseBattery.DecodeReading(level);
             var charging = DualSenseBattery.DecodeReading((byte)(level | 0x10));
-            Require(discharge?.Text == $"{level * 10}–{level * 10 + 9}%" && discharge.CompactPercent == $"~{level * 10 + 5}"
+            Require(discharge?.Text == $"{level * 10}–{level * 10 + 9}%" && discharge.IsLow(level * 10)
                 && charging?.Text == discharge.Text && charging.Charging == ChargingState.Charging,
                 $"Level {level} preserves its range on battery and external power.");
         }
@@ -110,17 +165,22 @@ internal static class Program
             "Missing fields, invalid levels and absent batteries cannot supply a percentage.");
         var direct = new BatteryReading("", 73);
         var charging = new BatteryReading("", Charging: ChargingState.Charging);
-        Require(!WindowsDevices.NeedsDualSenseReport([direct], bluetooth: true)
-            && WindowsDevices.NeedsDualSenseReport([charging], bluetooth: true)
-            && WindowsDevices.NeedsDualSenseReport([charging], bluetooth: false),
-            "Only a charging flag must not suppress the HID level.");
+        var now = DateTimeOffset.UtcNow;
+        Require(BluetoothBattery.LatestReading("", 98, now.AddMinutes(-1), 73, now, 1).Percent == 73
+            && BluetoothBattery.LatestReading("", 73, now, 98, now.AddMinutes(-1), 1).Percent == 73,
+            "The newer Bluetooth measurement wins.");
         var hid = DualSenseBattery.DecodeReading(0x17);
-        var (reported, _) = WindowsDevices.AddBatteryFallback([direct], "Windows", hid, "HID");
-        Require(reported.Single() is { Text: "73%", CompactPercent: "73", Charging: ChargingState.Charging },
+        var (reported, _) = WindowsDevices.ResolveDualSense([direct], "Windows", hid, "HID");
+        Require(reported.Single() is { Text: "73%", Charging: ChargingState.Charging },
             "Use the reported percentage when HID supplies the charging state.");
-        var (estimated, source) = WindowsDevices.AddBatteryFallback([charging], "Windows", hid, "HID");
-        Require(estimated.Single() is { Text: "70–79%", Charging: ChargingState.Charging } && source == "Windows + HID",
+        var (estimated, source) = WindowsDevices.ResolveDualSense([charging], "Windows", hid, "HID");
+        Require(estimated.Single() is { Text: "70–79%", Charging: ChargingState.Charging } && source == "HID",
             "Fill a missing level without losing precision metadata.");
+        Require(WindowsDevices.ResolveDualSense([new("", 100)], "Windows", hid, "HID").Readings.Single() == hid
+            && WindowsDevices.ResolveDualSense([direct], "Windows", null, "HID").Readings.Single() == direct
+            && WindowsDevices.ResolveDualSense([charging with { Percent = 73 }], "Windows",
+                DualSenseBattery.DecodeReading(7), "HID").Readings.Single() == direct,
+            "Discard conflicting cached data, clear stale charging and keep direct readings without HID.");
     }
 
     private static void DualSenseHistory()
@@ -132,8 +192,8 @@ internal static class Program
         var states = new DeviceHistory().Update([controller], now);
         var icon = TrayIcon.Appearance(states.Single());
         var strip = TaskbarIndicators.GetIndicators(states, new AppSettings()).Single();
-        Require(icon.CompactPercent == "~75" && strip.Value == "~75%" && strip.Description.Contains("70–79%"),
-            "Compact displays identify estimates and the tooltip gives the range.");
+        Require(icon.Reading?.IsTenPercentRange == true && strip.Value == "70–79%" && strip.Description.Contains("70–79%"),
+            "No fabricated midpoint on compact displays.");
         using var report = JsonDocument.Parse(DeviceDiagnostics.Report([controller], []));
         Require(report.RootElement[0].GetProperty("Charge").GetString() == "70–79%", "Diagnostics reports a range.");
         var store = new BatteryHistoryStore(Path.Combine(folder.Path, "latest.json"));
@@ -166,6 +226,8 @@ internal static class Program
             "A sleeping device still shows its saved charge.");
         Require(resumed.Update([Sample("mouse", DeviceKind.Mouse, new BatteryReading("", 42))],
             now.AddSeconds(30)).Single().DisplayReadings.Single().Percent == 42, "A fresh reading replaces the saved value.");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"Percent\":43,\"Level\":null", "\"Percent\":155,\"Level\":2"));
+        Require(new BatteryHistoryStore(file).Load().Length == 0, "Invalid percentages cannot hide behind a valid level.");
     }
 
     private static void Timeline()
@@ -280,6 +342,7 @@ internal static class Program
         panel.Render(devices, [], settings, true, timeline);
         Click(Control<Button>("HistoryTab"));
         var picker = Control<ComboBox>("HistoryDevice");
+        CheckPicker(picker);
         picker.SelectedIndex = 0;
         var charts = Control<StackPanel>("HistoryCharts");
         Require(Descendants(charts).OfType<TextBlock>().Any(label => label.Text.Contains("70–79%")),
@@ -303,6 +366,13 @@ internal static class Program
             "The WPF chart draws into a bitmap.");
 
         Click(Control<Button>("SettingsTab"));
+        CheckPicker(Control<ComboBox>("TaskbarMonitor"));
+        var slider = Control<Slider>("TaskbarLowCharge");
+        slider.ApplyTemplate();
+        Require(slider.Template.FindName("PART_Track", slider) is Track { Thumb: not null },
+            "The themed slider still has an interactive track.");
+        slider.Value = 23;
+        Require(settings.TaskbarLowCharge == 23, "A change to the threshold reaches settings.");
         var options = Control<ItemsControl>("DeviceOptions");
         options.Measure(new Size(370, 450));
         options.Arrange(new Rect(0, 0, 370, options.DesiredSize.Height));
@@ -318,6 +388,19 @@ internal static class Program
         application.Shutdown();
 
         T Control<T>(string name) where T : FrameworkElement => (T)panel.FindName(name);
+
+        static void CheckPicker(ComboBox picker)
+        {
+            picker.Measure(new Size(350, 60));
+            picker.Arrange(new Rect(0, 0, 350, 40));
+            var popup = (Popup)picker.Template.FindName("PART_Popup", picker);
+            Require(popup.Child is Border { Background: SolidColorBrush { Color.R: < 80 } }
+                && picker.Foreground is SolidColorBrush { Color.R: > 200 }, "Dark picker and light text.");
+            popup.Child.Measure(new Size(350, 250));
+            popup.Child.Arrange(new Rect(0, 0, 350, 250));
+            Require(picker.ItemContainerGenerator.ContainerFromIndex(0) is ComboBoxItem
+                { Foreground: SolidColorBrush { Color.R: > 150 } }, "Drop-down choices keep a readable foreground.");
+        }
     }
 
     private static DeviceState[] IndicatorDevices() => new DeviceHistory().Update(

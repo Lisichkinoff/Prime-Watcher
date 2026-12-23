@@ -55,6 +55,7 @@ internal sealed class DeviceMonitor : IDisposable
                 try
                 {
                     var snapshot = await devices.ScanAsync(lifetime.Token, dualSenseCompatibility);
+                    lifetime.Token.ThrowIfCancellationRequested();
                     var now = DateTimeOffset.UtcNow;
                     var current = history.Update(snapshot.Devices, now);
                     historyStore.Save(current);

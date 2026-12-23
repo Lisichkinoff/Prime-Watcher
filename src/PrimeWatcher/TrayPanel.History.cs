@@ -90,7 +90,7 @@ internal partial class TrayPanel
         {
             body.Children.Add(new TextBlock
             {
-                Text = "Для показаний с шагом 10% график показывает середину диапазона.",
+                Text = "Полоса показывает диапазон заряда, который сообщает контроллер с шагом 10%.",
                 FontSize = 12, Foreground = (Brush)FindResource("Muted"), TextWrapping = TextWrapping.Wrap
             });
         }

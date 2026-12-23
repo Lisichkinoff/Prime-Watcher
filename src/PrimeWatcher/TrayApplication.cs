@@ -44,6 +44,16 @@ internal sealed class TrayApplication : IDisposable
         devices = monitor.SavedDevices;
         timeline = monitor.SavedTimeline;
         taskbar = new TaskbarIndicators();
+        // Generated tooltips and scroll bars in system templates look up application resources.
+        foreach (var type in new[] { typeof(System.Windows.Controls.ToolTip), typeof(System.Windows.Controls.Primitives.ScrollBar) })
+            application.Resources[type] = panel.FindResource(type);
+        if (!SystemParameters.HighContrast)
+        {
+            menu.ShowImageMargin = false;
+            menu.BackColor = TrayMenuColors.Surface;
+            menu.ForeColor = Color.FromArgb(0xF2, 0xEF, 0xFA);
+            menu.Renderer = new Forms.ToolStripProfessionalRenderer(new TrayMenuColors());
+        }
         menu.Items.Add("Открыть Prime Watcher", null, (_, _) => OpenPanel());
         menu.Items.Add("Настройки", null, (_, _) => OpenPanel(PanelView.Settings));
         menu.Items.Add("Проверить обновления", null, (_, _) =>
@@ -56,6 +66,9 @@ internal sealed class TrayApplication : IDisposable
         menu.Items.Add(restart);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("Выход", null, (_, _) => application.Shutdown());
+        foreach (Forms.ToolStripItem item in menu.Items)
+            if (item is Forms.ToolStripMenuItem)
+                item.Padding = new Forms.Padding(8, 5, 8, 5);
         tray.ContextMenuStrip = menu;
         tray.BalloonTipClicked += (_, _) =>
         {
@@ -160,6 +173,17 @@ internal sealed class TrayApplication : IDisposable
         });
     }
 
+    private sealed class TrayMenuColors : Forms.ProfessionalColorTable
+    {
+        internal static readonly Color Surface = Color.FromArgb(0x29, 0x2B, 0x38);
+        public override Color ToolStripDropDownBackground => Surface;
+        public override Color MenuBorder => Color.FromArgb(0x62, 0x60, 0x78);
+        public override Color MenuItemSelected => Color.FromArgb(0x49, 0x43, 0x5D);
+        public override Color MenuItemBorder => MenuItemSelected;
+        public override Color SeparatorDark => MenuBorder;
+        public override Color SeparatorLight => Surface;
+    }
+
     private void OpenPanel(PanelView view = PanelView.Devices) => panel.Open(Forms.Cursor.Position, view);
 
     private void ChangeSettings(AppSettings next)
@@ -209,16 +233,15 @@ internal sealed class TrayApplication : IDisposable
                 ?? supported.FirstOrDefault(device => device.Connected);
         var appearance = TrayIcon.Appearance(focus);
         if (focus is null && settings.PinnedDevice is not null && scanned)
-            appearance = ("offline", null, null, true, null);
+            appearance = ("offline", null, true);
         bool showAppIcon = settings.PinnedDevice is null
-            || appearance is { Percent: null, Level: null, Offline: false };
-        bool low = focus is not null && TrayIcon.IsLowCharge(appearance.Percent, appearance.Level,
-            settings.LowChargeFor(focus.Device));
+            || appearance is { Reading: null, Offline: false };
+        bool low = focus is not null && appearance.Reading?.IsLow(settings.LowChargeFor(focus.Device)) == true;
         string nextIconKey = showAppIcon ? "app" : $"{appearance.Key}:{low}";
         if (nextIconKey != iconKey)
         {
             var next = showAppIcon ? LoadAppIcon()
-                : TrayIcon.Create(appearance.CompactPercent, appearance.Level, appearance.Offline, focus?.IsLastReading == true, low);
+                : TrayIcon.Create(appearance.Reading, appearance.Offline, focus?.IsLastReading == true, low);
             try { tray.Icon = next; }
             catch
             {

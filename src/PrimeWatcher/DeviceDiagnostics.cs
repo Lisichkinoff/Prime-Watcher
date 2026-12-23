@@ -69,6 +69,7 @@ internal static class DeviceDiagnostics
             Type = item.Kind.ToString(),
             item.Transport,
             item.Charge,
+            ReceiverOnly = item.Receiver == ReceiverStatus.ReceiverOnly,
             item.BatterySource
         });
         var usb = usbInterfaces.Select(item => new

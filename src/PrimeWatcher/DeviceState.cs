@@ -7,15 +7,19 @@ namespace PrimeWatcher;
 internal enum DeviceKind { Headset, Mouse, Keyboard, Gamepad, Other }
 internal enum BatteryLevel { Empty, Low, Medium, Full }
 internal enum ChargingState { Unknown, Charging, Full }
+internal enum ReceiverStatus { None, ReceiverOnly, DeviceResponded }
 
 internal sealed record BatteryReading(string Label, int? Percent = null, BatteryLevel? Level = null,
     DateTimeOffset? ObservedAt = null, ChargingState Charging = ChargingState.Unknown, bool IsTenPercentRange = false)
 {
     public bool HasLevel => Percent.HasValue || Level.HasValue;
-    public string? CompactPercent => IsTenPercentRange && Percent.HasValue ? $"~{Percent}" : Percent?.ToString();
+    public int? Minimum => IsTenPercentRange ? Percent - 5 : Percent;
+    public int? Maximum => IsTenPercentRange ? Percent + 4 : Percent;
+    public bool IsLow(int threshold) => Minimum is int charge ? charge <= threshold
+        : Level is BatteryLevel.Empty or BatteryLevel.Low;
     public string Text => (Percent, Level) switch
     {
-        (int percent, _) when IsTenPercentRange => $"{percent - 5}–{percent + 4}%",
+        (int, _) when IsTenPercentRange => $"{Minimum}–{Maximum}%",
         (int percent, _) => $"{percent}%",
         (_, BatteryLevel.Empty) => "Разряжен",
         (_, BatteryLevel.Low) => "Низкий заряд",
@@ -26,7 +30,8 @@ internal sealed record BatteryReading(string Label, int? Percent = null, Battery
 }
 
 internal sealed record DeviceSample(string Id, string Name, DeviceKind Kind, string Transport,
-    IReadOnlyList<BatteryReading> Readings, bool Wireless = false, string? BatterySource = null)
+    IReadOnlyList<BatteryReading> Readings, bool Wireless = false, string? BatterySource = null,
+    ReceiverStatus Receiver = ReceiverStatus.None)
 {
     public string Charge => FormatCharge(Readings);
     public bool CanAppearOnTaskbar => Kind == DeviceKind.Gamepad || Wireless || Readings.Count > 0;
@@ -54,6 +59,8 @@ internal sealed record DeviceState(DeviceSample Device, bool Connected,
     IReadOnlyList<BatteryReading> LastReadings, DateTimeOffset? ObservedAt)
 {
     public bool HasCurrentReading => Connected && Device.HasBatteryReading;
+    public bool ShowInPanel => Device.Kind != DeviceKind.Other && (HasCurrentReading || IsLastReading
+        || Connected && Device.Receiver != ReceiverStatus.None);
     public bool IsCharging => HasCurrentReading && Device.Readings.Any(reading => reading.Charging == ChargingState.Charging);
     public IReadOnlyList<BatteryReading> DisplayReadings => HasCurrentReading ? Device.Readings : LastReadings;
     public bool IsLastReading => !HasCurrentReading && LastReadings.Count > 0;
@@ -63,7 +70,7 @@ internal sealed record DeviceState(DeviceSample Device, bool Connected,
     public string Detail => Connected
         ? IsLastReading && ObservedAt is DateTimeOffset observed
             ? $"{Device.Transport} · Последний замер {observed.ToLocalTime():dd.MM.yyyy HH:mm}"
-            : $"Подключено · {Device.Transport}"
+            : Device.Receiver == ReceiverStatus.ReceiverOnly ? $"Обнаружен приёмник · {Device.Transport}" : $"Подключено · {Device.Transport}"
         : ObservedAt is DateTimeOffset time
             ? $"Отключено · {time.ToLocalTime():dd.MM.yyyy HH:mm}"
             : "Отключено";

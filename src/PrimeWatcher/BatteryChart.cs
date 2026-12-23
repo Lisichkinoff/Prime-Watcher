@@ -82,17 +82,24 @@ internal sealed class BatteryChart(IReadOnlyList<BatteryTimelinePoint> points, D
             if (percentages && start.IsTenPercentRange && start.Percent is int midpoint)
             {
                 var band = new Rect(new Point(X(start.At), Y(midpoint + 4)), new Point(X(end.At), Y(midpoint - 5)));
-                drawing.PushOpacity(0.2);
+                drawing.PushOpacity(0.55);
                 drawing.DrawRectangle(start.Charging ? charge : line, null, band);
                 drawing.Pop();
             }
-            drawing.DrawLine(start.Charging && end.Charging ? chargePen : linePen, Position(start), Position(end));
+            else if (!end.IsTenPercentRange)
+                drawing.DrawLine(start.Charging && end.Charging ? chargePen : linePen, Position(start), Position(end));
+            else
+                continue;
             connected.Add(start);
-            connected.Add(end);
+            if (start.IsTenPercentRange == end.IsTenPercentRange)
+                connected.Add(end);
         }
         foreach (var point in points.Where(point => Value(point, percentages).HasValue))
         {
-            if (point.Charging || !connected.Contains(point))
+            if (percentages && point.IsTenPercentRange && point.Percent is int midpoint)
+                drawing.DrawLine(point.Charging ? chargePen : linePen, new Point(X(point.At), Y(midpoint - 5)),
+                    new Point(X(point.At), Y(midpoint + 4)));
+            else if (point.Charging || !connected.Contains(point))
                 drawing.DrawEllipse(point.Charging ? charge : line, null, Position(point), 2.5, 2.5);
         }
     }

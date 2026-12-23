@@ -28,8 +28,8 @@ internal sealed class BatteryHistoryStore(string path)
                     && entry.Readings is { Length: > 0 } && entry.Readings.All(reading =>
                         reading is not null && reading.Label is not null
                         && (!reading.IsTenPercentRange || reading.Percent % 10 == 5)
-                        && (reading.Percent is >= 0 and <= 100
-                            || reading.Level is BatteryLevel level && Enum.IsDefined(level))))
+                        && ((reading.Percent is >= 0 and <= 100 && reading.Level is null)
+                            || (reading.Percent is null && reading.Level is BatteryLevel level && Enum.IsDefined(level)))))
                 .Select(entry => new DeviceState(new DeviceSample(entry.Id, entry.Name, entry.Kind,
                     entry.Transport, [], entry.Wireless), false,
                     entry.Readings.Select(reading => reading with { Charging = ChargingState.Unknown }).ToArray(), entry.ObservedAt))

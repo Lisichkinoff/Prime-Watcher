@@ -36,8 +36,9 @@ internal static class ReceiverBatteries
         new("CompX", 0xFF02, 2, 0x3554, [0xF503],
             (path, id, cancellation) => ReadVgnAsync(path, id, wired: false, cancellation)),
         new("VIA", 0xFF60, 0x61, 0x36B0, [0x3002], ReadViaKeyboardAsync),
-        new("Logitech HID++", 0xFF00, 1, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync),
-        new("Logitech HID++", 0xFF00, 2, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync)
+        // Windows puts HID++ long reports (0x11, 20 bytes) on usage 2.
+        new("Logitech HID++", 0xFF00, 2, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC547, 0xC548], ReadLogitechAsync),
+        new("Logitech HID++", 0xFF00, 1, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync)
     ];
 
     public static void Watch(Action<string, string[], DeviceInformationKind> add)
@@ -47,13 +48,22 @@ internal static class ReceiverBatteries
             add(receiver.Selector(product), Properties, DeviceInformationKind.DeviceInterface);
     }
 
-    public static async Task<ReceiverSnapshot> ReadAsync(CancellationToken cancellation)
+    public static async Task<ReceiverSnapshot> ReadAsync(CancellationToken cancellation,
+        IEnumerable<(Guid Container, UsbHidInterface Usb)> interfaces)
     {
         var tasks = Receivers.SelectMany(receiver => receiver.Products.Select(product =>
             DiscoverAsync(receiver, product, cancellation)));
-        var endpoints = (await Task.WhenAll(tasks)).SelectMany(items => items).ToArray();
+        var endpoints = (await Task.WhenAll(tasks)).SelectMany(items => items).ToList();
+        // Use the enumerated HID name, even if the PnP mouse is just "USB Receiver".
+        foreach (var (container, usb) in interfaces.Where(item => IsG705(item.Usb)))
+        {
+            endpoints.RemoveAll(item => item.Path.Equals(usb.Path, StringComparison.OrdinalIgnoreCase));
+            var lightspeed = Receivers.Single(receiver => receiver.Vendor == usb.Vendor && receiver.Usage == usb.Usage
+                && receiver.Products.Contains(usb.Product));
+            endpoints.Add(new Endpoint(lightspeed, usb.Path, container, G705: true));
+        }
         var groups = endpoints.GroupBy(item => item.Container == Guid.Empty
-            ? item.Info.Id : item.Container.ToString(), StringComparer.OrdinalIgnoreCase);
+            ? item.Path : item.Container.ToString(), StringComparer.OrdinalIgnoreCase);
         ProbeResult[] results = await Task.WhenAll(groups.Select(async group =>
         {
             var probes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
@@ -62,17 +72,23 @@ internal static class ReceiverBatteries
                 string protocol = item.Receiver.Protocol;
                 try
                 {
-                    DeviceSample[]? samples = await item.Receiver.Read(item.Info.Id, group.Key, cancellation);
-                    probes[item.Info.Id] = new ReceiverProbe(protocol,
+                    DeviceSample[]? samples = item.G705
+                        ? await ReadLogitechAsync(item.Path, group.Key, cancellation, g705: true)
+                        : await item.Receiver.Read(item.Path, group.Key, cancellation);
+                    probes[item.Path] = new ReceiverProbe(protocol,
                         samples?.Any(sample => sample.HasBatteryReading) == true ? "ReadingReceived" : "NoReading");
+                    if (item.G705)
+                        samples = WithG705(group.Key, samples);
                     if (samples is not null)
                         return new ProbeResult(item.Container, samples.Select(sample =>
                             sample.HasBatteryReading ? sample with { BatterySource = protocol } : sample).ToArray(), probes);
                 }
                 catch (Exception ex) when (!cancellation.IsCancellationRequested)
                 {
-                    probes[item.Info.Id] = new ReceiverProbe(protocol, "ReadError");
+                    probes[item.Path] = new ReceiverProbe(protocol, "ReadError");
                     Trace.WriteLine(ex);
+                    if (item.G705)
+                        return new ProbeResult(item.Container, WithG705(group.Key, null), probes);
                 }
             }
             return new ProbeResult(Guid.Empty, [], probes);
@@ -91,7 +107,7 @@ internal static class ReceiverBatteries
     {
         var items = await WindowsDevices.FindAsync(receiver.Selector(product), Properties,
             DeviceInformationKind.DeviceInterface, cancellation);
-        return items.Select(item => new Endpoint(receiver, item, WindowsDevices.ContainerId(item))).ToArray();
+        return items.Select(item => new Endpoint(receiver, item.Id, WindowsDevices.ContainerId(item))).ToArray();
     }
 
     private static async Task<DeviceSample[]?> ReadHyperXAsync(string path, string id, CancellationToken cancellation)
@@ -203,12 +219,36 @@ internal static class ReceiverBatteries
                 [new("", response[4])], Wireless: true)];
     }
 
-    private static async Task<DeviceSample[]?> ReadLogitechAsync(string path, string id, CancellationToken cancellation)
+    internal static bool IsG705(UsbHidInterface usb) =>
+        usb is { Vendor: 0x046D, Product: 0xC547, UsagePage: 0xFF00, Usage: 2 }
+        && usb.Name.Split(' ').Contains("G705", StringComparer.OrdinalIgnoreCase);
+
+    internal static DeviceSample[] WithG705(string id, DeviceSample[]? samples)
+    {
+        var mouse = samples?.Where(sample => sample.Kind == DeviceKind.Mouse)
+            .OrderByDescending(sample => sample.HasBatteryReading).FirstOrDefault();
+        var g705 = new DeviceSample($"windows:{id}:Mouse", "Logitech G705", DeviceKind.Mouse,
+            "Logitech LIGHTSPEED", mouse?.Readings ?? [], Wireless: true,
+            Receiver: mouse is null ? ReceiverStatus.ReceiverOnly : ReceiverStatus.DeviceResponded);
+        return [g705, .. (samples ?? []).Where(sample => sample.Kind != DeviceKind.Mouse)];
+    }
+
+    private static Task<DeviceSample[]?> ReadLogitechAsync(string path, string id, CancellationToken cancellation) =>
+        ReadLogitechAsync(path, id, cancellation, g705: false);
+
+    private static async Task<DeviceSample[]?> ReadLogitechAsync(string path, string id, CancellationToken cancellation, bool g705)
     {
         using var channel = HidChannel.Open(path, 20);
-        if (channel is null)
+        if (channel is null || channel.InputLength < 20)
             return null;
 
+        return await QueryLogitechAsync(id, g705, (command, matches) =>
+            channel.ExchangeAsync(command, matches, TimeSpan.FromMilliseconds(350), cancellation));
+    }
+
+    internal static async Task<DeviceSample[]?> QueryLogitechAsync(string id, bool g705,
+        Func<byte[], Func<byte[], int, bool>, Task<byte[]?>> exchange)
+    {
         var devices = new List<DeviceSample>();
         for (byte slot = 1; slot <= 6; slot++)
         {
@@ -217,11 +257,10 @@ internal static class ReceiverBatteries
             {
                 const byte clientId = 0x0D;
                 byte address = (byte)((function << 4) | clientId);
-                byte[]? response = await channel.ExchangeAsync([0x11, device, feature, address, first, second],
+                byte[]? response = await exchange([0x11, device, feature, address, first, second],
                     (report, length) => length >= 7 && report[0] is 0x10 or 0x11 && report[1] == device
                         && ((report[2] == feature && report[3] == address)
-                            || (report[2] is 0x8F or 0xFF && report[3] == feature && report[4] == address)),
-                    TimeSpan.FromMilliseconds(220), cancellation);
+                            || (report[2] is 0x8F or 0xFF && report[3] == feature && report[4] == address)));
                 return response is not null && response[2] == feature ? response[4..] : null;
             }
 
@@ -229,21 +268,23 @@ internal static class ReceiverBatteries
                 (await Request(0, 0, (byte)(number >> 8), (byte)number))?[0] ?? 0;
 
             byte nameFeature = await Feature(0x0005);
-            if (nameFeature == 0)
+            bool knownMouse = g705 && slot == 1;
+            if (nameFeature == 0 && !knownMouse)
                 continue;
-            byte[]? kindResponse = await Request(nameFeature, 2);
+            byte[]? kindResponse = nameFeature == 0 ? null : await Request(nameFeature, 2);
             DeviceKind? kind = kindResponse?[0] switch
             {
                 0 or 1 or 2 => DeviceKind.Keyboard,
                 3 or 7 or 8 => DeviceKind.Mouse,
                 6 => DeviceKind.Headset,
                 9 => DeviceKind.Gamepad,
-                _ => null
+                _ => knownMouse ? DeviceKind.Mouse : null
             };
             if (kind is null)
                 continue;
 
-            int nameLength = Math.Min((await Request(nameFeature, 0))?[0] ?? 0, (byte)80);
+            int nameLength = nameFeature == 0 || (g705 && kind == DeviceKind.Mouse) ? 0
+                : Math.Min((await Request(nameFeature, 0))?[0] ?? 0, (byte)80);
             var nameBytes = new List<byte>();
             while (nameBytes.Count < nameLength)
             {
@@ -262,10 +303,10 @@ internal static class ReceiverBatteries
             {
                 byte[]? capabilities = await Request(unified, 0);
                 byte[]? status = await Request(unified, 1);
-                if (status is not null && capabilities is not null)
+                if (status is not null)
                 {
                     ChargingState charging = LogitechCharging(status[2]);
-                    if ((capabilities[1] & 2) != 0 && status[0] <= 100)
+                    if (status[0] <= 100 && (capabilities is null ? status[0] > 0 : (capabilities[1] & 2) != 0))
                         reading = new("", status[0], Charging: charging);
                     else if (status[1] is 1 or 2 or 4 or 8)
                         reading = new("", Level: status[1] switch
@@ -293,8 +334,12 @@ internal static class ReceiverBatteries
                 reading = new("", percent, Charging: charging);
             }
 
+            if (nameFeature == 0 && reading is null)
+                continue;
             devices.Add(new DeviceSample($"receiver:{id}:{slot}:{name}", name, kind.Value, "Logitech USB 2,4 ГГц",
-                reading is null ? [] : [reading], Wireless: true));
+                reading is null ? [] : [reading], Wireless: true, Receiver: ReceiverStatus.DeviceResponded));
+            if (g705 && kind == DeviceKind.Mouse && reading is not null)
+                break;
         }
         return devices.Count == 0 ? null : devices.ToArray();
     }
@@ -335,6 +380,6 @@ internal static class ReceiverBatteries
                 + FormattableString.Invariant($" AND System.DeviceInterface.Hid.UsagePage:={Page} AND System.DeviceInterface.Hid.VendorId:={Vendor} AND System.DeviceInterface.Hid.ProductId:={product}");
         }
     }
-    private sealed record Endpoint(Receiver Receiver, DeviceInformation Info, Guid Container);
+    private sealed record Endpoint(Receiver Receiver, string Path, Guid Container, bool G705 = false);
     private sealed record ProbeResult(Guid Container, DeviceSample[] Samples, Dictionary<string, ReceiverProbe> Probes);
 }

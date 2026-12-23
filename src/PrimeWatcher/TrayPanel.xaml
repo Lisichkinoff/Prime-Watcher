@@ -11,12 +11,8 @@
       <ResourceDictionary>
         <ResourceDictionary.MergedDictionaries>
             <ResourceDictionary Source="Brand.xaml" />
+            <ResourceDictionary Source="PanelControls.xaml" />
         </ResourceDictionary.MergedDictionaries>
-        <SolidColorBrush x:Key="Muted" Color="#B4B1C6" />
-        <SolidColorBrush x:Key="Accent" Color="#C4B4FF" />
-        <SolidColorBrush x:Key="Charging" Color="#82E4AA" />
-        <SolidColorBrush x:Key="PanelFill" Color="#292B38" />
-        <SolidColorBrush x:Key="PanelLine" Color="#3A3C4D" />
         <BooleanToVisibilityConverter x:Key="VisibleWhenTrue" />
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="CornerRadius" Value="13" />
@@ -29,15 +25,8 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="0,0,0,8" />
         </Style>
-        <Style TargetType="TextBox">
-            <Setter Property="Foreground" Value="#F2EFFA" />
-            <Setter Property="Background" Value="#252632" />
-            <Setter Property="BorderBrush" Value="#827E94" />
-            <Setter Property="CaretBrush" Value="#F2EFFA" />
-            <Setter Property="Padding" Value="6,4" />
-        </Style>
         <Style TargetType="Button">
-            <Setter Property="Foreground" Value="#F2EFFA" />
+            <Setter Property="Foreground" Value="{StaticResource Ink}" />
             <Setter Property="Background" Value="#323442" />
             <Setter Property="BorderBrush" Value="#53556A" />
             <Setter Property="Padding" Value="10,6" />
@@ -53,13 +42,16 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#49435D" />
+                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource Highlight}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Surface" Property="Background" Value="#393348" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource Accent}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -82,7 +74,7 @@
             <Setter Property="MinHeight" Value="36" />
             <Style.Triggers>
                 <Trigger Property="Tag" Value="Selected">
-                    <Setter Property="Background" Value="#423757" />
+                    <Setter Property="Background" Value="{StaticResource Selected}" />
                     <Setter Property="BorderBrush" Value="#615178" />
                     <Setter Property="Foreground" Value="#EEE6FF" />
                 </Trigger>
@@ -140,23 +132,93 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ScrollBar">
-                        <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="{TemplateBinding Orientation}">
                             <Track.DecreaseRepeatButton>
-                                <RepeatButton Style="{StaticResource ScrollPage}" Command="{x:Static ScrollBar.PageUpCommand}" />
+                                <RepeatButton x:Name="Before" Style="{StaticResource ScrollPage}" Command="{x:Static ScrollBar.PageUpCommand}" />
                             </Track.DecreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb>
+                                <Thumb x:Name="Grip" Margin="2,0">
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
-                                            <Border Background="#615C76" Margin="2,0" CornerRadius="3" />
+                                            <Border Background="#79748F" CornerRadius="3" />
                                         </ControlTemplate>
                                     </Thumb.Template>
                                 </Thumb>
                             </Track.Thumb>
                             <Track.IncreaseRepeatButton>
-                                <RepeatButton Style="{StaticResource ScrollPage}" Command="{x:Static ScrollBar.PageDownCommand}" />
+                                <RepeatButton x:Name="After" Style="{StaticResource ScrollPage}" Command="{x:Static ScrollBar.PageDownCommand}" />
                             </Track.IncreaseRepeatButton>
                         </Track>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Orientation" Value="Horizontal">
+                                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                                <Setter TargetName="Before" Property="Command" Value="{x:Static ScrollBar.PageLeftCommand}" />
+                                <Setter TargetName="After" Property="Command" Value="{x:Static ScrollBar.PageRightCommand}" />
+                                <Setter TargetName="Grip" Property="Margin" Value="0,2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter Property="Width" Value="Auto" />
+                    <Setter Property="Height" Value="9" />
+                    <Setter Property="Margin" Value="0,4,0,0" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="Slider">
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid Background="Transparent">
+                            <Border Height="5" CornerRadius="2" Margin="6,0" Background="{StaticResource Outline}" />
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Grid Background="Transparent">
+                                                    <Border Height="5" Margin="6,0,-8,0" Background="{StaticResource Accent}" CornerRadius="2" />
+                                                </Grid>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Width="18" Height="18" BorderBrush="{StaticResource Field}">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse Fill="{StaticResource Accent}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="2" />
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Style="{StaticResource ScrollPage}" Command="{x:Static Slider.IncreaseLarge}" />
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ProgressBar">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid x:Name="PART_Track">
+                            <Border Background="{StaticResource Outline}" CornerRadius="2" />
+                            <Border x:Name="PART_Indicator" Background="{StaticResource Accent}" HorizontalAlignment="Left" CornerRadius="2" />
+                        </Grid>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -290,8 +352,14 @@
                         <StackPanel x:Name="HistoryContent" Visibility="Collapsed">
                             <Label Content="Устройство" Target="{Binding ElementName=HistoryDevice}" Padding="0,0,0,4"
                                    Foreground="{StaticResource Muted}" />
-                            <ComboBox x:Name="HistoryDevice" DisplayMemberPath="Name" Foreground="#262337"
-                                      Margin="0,0,0,8" SelectionChanged="HistoryDeviceChanged" />
+                            <ComboBox x:Name="HistoryDevice" TextSearch.TextPath="Name"
+                                      Margin="0,0,0,8" SelectionChanged="HistoryDeviceChanged">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
                             <Border Background="#252632" CornerRadius="13" Padding="3" Margin="0,0,0,10">
                                 <UniformGrid Columns="2">
                                     <Button x:Name="HistoryDay" Style="{StaticResource TabButton}" Tag="Selected"
@@ -394,7 +462,7 @@
                                                AutomationProperties.LiveSetting="Polite" Margin="0,0,0,7" />
                                     <Label Content="Монитор" Target="{Binding ElementName=TaskbarMonitor}" Padding="0,2,0,4"
                                            Foreground="{StaticResource Muted}" />
-                                    <ComboBox x:Name="TaskbarMonitor" DisplayMemberPath="Label" Foreground="#262337"
+                                    <ComboBox x:Name="TaskbarMonitor" DisplayMemberPath="Label"
                                               Margin="0,0,0,8" SelectionChanged="TaskbarMonitorChanged" />
                                     <CheckBox x:Name="TaskbarShowOverFullscreen" Content="Показывать поверх полноэкранных приложений"
                                               Click="TaskbarOptionsChanged" />
@@ -475,6 +543,8 @@
                         <Border Style="{StaticResource Card}" Margin="0,0,0,8">
                             <StackPanel>
                                 <TextBlock Text="Геймпады" Style="{StaticResource SectionHeading}" />
+                                <TextBlock Text="DualSense передаёт заряд по HID с шагом 10%. Если точный процент недоступен, показываем диапазон."
+                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" />
                                 <CheckBox x:Name="DualSenseCompatibility" Content="Режим совместимости DualSense"
                                           Click="DualSenseCompatibilityChanged" />
                                 <TextBlock Text="Отключает запрос расширенных Bluetooth-отчётов. Для сброса уже включённого режима выключите контроллер и подключите его снова."

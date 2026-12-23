@@ -37,7 +37,9 @@ The device list shows headsets, mice, keyboards, and controllers with current or
 | USB mouse | VGN Dragonfly F1 with USB HID ID `3554:F506` reports battery percentage and charging status. |
 | XInput | Four battery levels for compatible wireless controllers. Prime Watcher shows a percentage when it is available separately through Windows or Bluetooth. |
 
-DualSense and DualSense Edge report partial charge in 10-point ranges over USB and enhanced Bluetooth HID. For example, the device list and diagnostics show **70–79%** for level 7. The strip shows **~75%** and the tray icon shows **~75**. The graph and low-charge threshold use the midpoint. A full-charge report gives **100%**. When Windows or the Bluetooth Battery Service provides a percentage, Prime Watcher uses that value directly. [PlayStation HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c)
+The Logitech G705 with a [LIGHTSPEED receiver](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py) (`046D:C547`) uses the long HID++ interface (`FF00/0002`). Prime Watcher checks Unified Battery and Battery Status. If only the receiver responds, the panel shows the receiver with the last known reading or an unavailable status. Wake the mouse and select **Diagnostics → Refresh** to retry.
+
+DualSense and DualSense Edge report partial charge in 10-point ranges over USB and enhanced Bluetooth HID. Level 7 appears as **70–79%** on the strip, in the device list, in the tray tooltip and in diagnostics. The tray icon uses a fill gauge, the chart shows a band and the low-charge threshold uses the lower bound. A full-charge report gives **100%**. A percentage supplied by Windows or Bluetooth is retained if it agrees with the current HID range or no HID report is available. [PlayStation HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c)
 
 Enhanced Bluetooth HID reports can affect games that use Windows DirectInput until the controller is turned off. **Settings → Controllers → DualSense compatibility mode** stops Prime Watcher from enabling the enhanced reports. Bluetooth battery levels are still available when Windows supplies them or the controller already sends enhanced reports. Power-cycle the controller to clear an existing enhanced-report session. [SDL enhanced reports documentation](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)
 
@@ -50,15 +52,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.0.11
+./scripts/package.ps1 -Version 1.0.12
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.0.11/`. Put up to three short bullets in `release-notes/1.0.11.md` for the in-app update summary. Add `release-notes/1.0.11.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.11` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.0.12/`. Put up to three short bullets in `release-notes/1.0.12.md` for the in-app update summary. Add `release-notes/1.0.12.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.12` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.0.11\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.0.12\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

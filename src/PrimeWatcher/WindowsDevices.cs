@@ -81,11 +81,12 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             .Append(ReadInterfacesAsync(DeviceKind.Other, HidInterfaces, cancellation)).ToArray();
         Task<DeviceInformation[]> classicTask = FindWithChargingAsync(classic, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation);
         Task<DeviceInformation[]> bleTask = FindWithChargingAsync(ble, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation);
-        Task<ReceiverSnapshot> receiverTask = ReceiverBatteries.ReadAsync(cancellation);
 
         var allInterfaces = (await Task.WhenAll(interfaceTasks)).SelectMany(items => items)
             .Concat(PnpInputs.Read().Select(item => new InterfaceDevice(
                 item.Kind, item.Container, item.Instance, item.Name, item.Percent, Charging: item.Charging))).ToArray();
+        var receiverTask = ReceiverBatteries.ReadAsync(cancellation, allInterfaces
+            .Where(item => item.Usb is not null).Select(item => (item.Container, item.Usb!)));
         var knownContainers = allInterfaces.Where(item => item.Kind != DeviceKind.Other && item.Container != Guid.Empty)
             .Select(item => item.Container).ToHashSet();
         var interfaces = allInterfaces.Where(item => item.Kind != DeviceKind.Other || !knownContainers.Contains(item.Container)).ToArray();
@@ -170,8 +171,8 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             InterfaceDevice chosen = group.OrderByDescending(item => item.DualSense is not null)
                 .ThenByDescending(item => item.Percent.HasValue)
                 .ThenByDescending(item => item.Wireless || LooksWireless(item.Name)).First();
-            int receiverIndex = group.Key.Handled ? samples.FindIndex(sample => sample.Id == group.Key.Id && sample.Readings.Count == 1
-                && sample.Readings[0].Charging == ChargingState.Unknown) : -1;
+            int receiverIndex = group.Key.Handled ? samples.FindIndex(sample => sample.Id == group.Key.Id
+                && (sample.Readings.Count == 0 || sample.Readings is [{ Charging: ChargingState.Unknown }])) : -1;
             if (group.Key.Handled && receiverIndex < 0)
                 continue;
 
@@ -182,7 +183,9 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 var receiver = samples[receiverIndex];
                 var (merged, mergedSource) = AddBatteryFallback(receiver.Readings, receiver.BatterySource,
                     battery, "Windows device property");
-                samples[receiverIndex] = receiver with { Readings = merged, BatterySource = mergedSource };
+                samples[receiverIndex] = receiver with { Readings = merged, BatterySource = mergedSource,
+                    Receiver = receiver.Receiver == ReceiverStatus.ReceiverOnly && merged.Count > 0
+                        ? ReceiverStatus.DeviceResponded : receiver.Receiver };
                 continue;
             }
 
@@ -392,23 +395,33 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             : null;
     }
 
-    internal static bool NeedsDualSenseReport(IReadOnlyList<BatteryReading> readings, bool bluetooth) =>
-        readings.Count == 0 || (readings.Count == 1 && readings[0].Label is ("" or "Основной")
-            && (readings[0].Percent is null || (!bluetooth && readings[0].Charging == ChargingState.Unknown)));
-
     private static async Task<(IReadOnlyList<BatteryReading> Readings, string? Source)> CompleteDualSenseAsync(
         DualSenseBattery device, IReadOnlyList<BatteryReading> readings, string? source,
         bool compatibilityMode, CancellationToken cancellation)
     {
-        // Avoid enabling enhanced Bluetooth reports if Windows already supplies a percentage.
-        if (!NeedsDualSenseReport(readings, device.IsBluetooth))
+        if (readings.Count > 1 || readings is [{ Label: not ("" or "Основной") }])
             return (readings, source);
 
-        var hid = await device.ReadAsync(compatibilityMode, cancellation);
+        // Check already-active enhanced reports without switching modes to verify a Windows value.
+        bool passive = compatibilityMode || readings is [{ Percent: not null }];
+        var hid = await device.ReadAsync(passive, cancellation);
         string hidSource = device.IsBluetooth ? "DualSense Bluetooth HID" : "DualSense USB HID";
-        if (hid is { Charging: ChargingState.Full })
+        return ResolveDualSense(readings, source, hid, hidSource);
+    }
+
+    internal static (IReadOnlyList<BatteryReading> Readings, string? Source) ResolveDualSense(
+        IReadOnlyList<BatteryReading> readings, string? source, BatteryReading? hid, string hidSource)
+    {
+        if (hid is null || readings.Count > 1)
+            return (readings, source);
+        // Windows can retain an earlier percentage or charging flag after unplugging.
+        if (readings is not [{ Percent: int percent }] || percent < hid.Minimum || percent > hid.Maximum
+            || hid.Charging == ChargingState.Full)
             return ([hid], hidSource);
-        return AddBatteryFallback(readings, source, hid, hidSource);
+        var direct = readings[0];
+        if (direct.Charging == hid.Charging)
+            return (readings, source);
+        return ([direct with { Charging = hid.Charging }], source is null ? hidSource : $"{source} + {hidSource}");
     }
 
     internal static (IReadOnlyList<BatteryReading> Readings, string? Source) AddBatteryFallback(

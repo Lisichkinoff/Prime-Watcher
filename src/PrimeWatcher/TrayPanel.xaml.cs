@@ -49,7 +49,7 @@ internal partial class TrayPanel : Window
         };
         PreviewKeyDown += (_, args) =>
         {
-            if (args.Key == Key.Escape)
+            if (args.Key == Key.Escape && !HistoryDevice.IsDropDownOpen && !TaskbarMonitor.IsDropDownOpen)
                 Hide();
         };
     }
@@ -63,13 +63,13 @@ internal partial class TrayPanel : Window
             || !ReferenceEquals(currentSettings.PerDevice, settings.PerDevice);
         currentSettings = settings;
         currentTimeline = timeline;
-        var rows = devices.Where(device => (device.HasCurrentReading || device.IsLastReading) && device.Device.Kind != DeviceKind.Other)
+        var rows = devices.Where(device => device.ShowInPanel)
             .OrderByDescending(device => device.HasCurrentReading)
             .Select(device => new Row(device.Device.Id, settings.DeviceName(device.Device), device.Charge,
                 device.Detail, device.Device.Kind,
                 string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase),
                 device.Device.HasStableIdentity, device.HasCurrentReading && device.Device.Readings.Any(reading =>
-                    TrayIcon.IsLowCharge(reading.Percent, reading.Level, settings.LowChargeFor(device.Device))),
+                    reading.IsLow(settings.LowChargeFor(device.Device))),
                 device.IsCharging)).ToArray();
         if (Devices.ItemsSource is not Row[] current || !current.SequenceEqual(rows))
             Devices.ItemsSource = rows;
@@ -79,7 +79,8 @@ internal partial class TrayPanel : Window
         var diagnostics = devices.Where(device => device.Connected)
             .Select(state => new DiagnosticRow(state.Device.Id, state.Device.Name,
                 state.Device.BatterySource is string source ? $"{state.Device.Transport} · {source}" : state.Device.Transport,
-                state.HasCurrentReading ? state.Charge : "Показания заряда не получены",
+                state.Device.Receiver == ReceiverStatus.ReceiverOnly ? "Приёмник подключён. Разбудите мышь и обновите список."
+                    : state.HasCurrentReading ? state.Charge : "Показания заряда не получены",
                 state.Device.Kind == DeviceKind.Other, state.Device.Kind != DeviceKind.Other && state.Device.HasStableIdentity))
             .ToArray();
         if (DiagnosticDevices.ItemsSource is not DiagnosticRow[] currentDiagnostics || !currentDiagnostics.SequenceEqual(diagnostics))

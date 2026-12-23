@@ -177,8 +177,8 @@ internal sealed class TaskbarIndicators : Window
         showOverFullscreen = settings.TaskbarShowOverFullscreen;
         floatingPosition = settings.TaskbarPosition;
         selectedMonitor = settings.TaskbarMonitor;
-        itemWidth = settings.TaskbarShowValues ? ValueItemWidth : IconItemWidth;
         indicators = GetIndicators(devices, settings);
+        itemWidth = ItemWidth(indicators, settings.TaskbarShowValues);
 
         if (!enabled || indicators.Length == 0)
         {
@@ -601,13 +601,16 @@ internal sealed class TaskbarIndicators : Window
         {
             var appearance = TrayIcon.Appearance(device);
             bool selected = string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
-            string? value = !settings.TaskbarShowValues ? null : appearance.CompactPercent is string percent ? $"{percent}%"
-                : appearance.Level is BatteryLevel level ? LevelSymbol(level) : "—";
-            bool low = TrayIcon.IsLowCharge(appearance.Percent, appearance.Level, settings.LowChargeFor(device.Device));
+            string? value = !settings.TaskbarShowValues ? null : appearance.Reading?.Percent is not null ? appearance.Reading.Text
+                : appearance.Reading?.Level is BatteryLevel level ? LevelSymbol(level) : "—";
+            bool low = appearance.Reading?.IsLow(settings.LowChargeFor(device.Device)) == true;
             return new Indicator(device.Device.Kind, value,
                 $"{settings.DeviceName(device.Device)} · {device.Charge} · {device.Detail}",
                 selected, device.IsLastReading, low, device.IsCharging, settings.TaskbarOrderIndex(device.Device.Id));
         }).ToArray();
+
+    private static double ItemWidth(Indicator[] items, bool showValues) =>
+        !showValues ? IconItemWidth : items.Any(item => item.Value?.Length > 4) ? 88 : ValueItemWidth;
 
     internal static Indicator[] VisibleIndicators(Indicator[] source, int capacity) =>
         source.OrderBy(item => item.Order).ThenByDescending(item => item.Selected).ThenBy(item => item.Kind)
@@ -624,7 +627,7 @@ internal sealed class TaskbarIndicators : Window
         {
             preview.Tag = (state, visible);
             preview.Background = state.HighContrast ? SystemColors.WindowBrush : light ? Brushes.WhiteSmoke : DragSurface;
-            DrawRow(preview, visible, settings.TaskbarShowValues ? ValueItemWidth : IconItemWidth, light, floating);
+            DrawRow(preview, visible, ItemWidth(visible, settings.TaskbarShowValues), light, floating);
         }
         return visible.Length > 0;
     }

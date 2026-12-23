@@ -9,25 +9,22 @@ namespace PrimeWatcher;
 
 internal static class TrayIcon
 {
-    public static (string Key, int? Percent, BatteryLevel? Level, bool Offline, string? CompactPercent) Appearance(DeviceState? state)
+    public static (string Key, BatteryReading? Reading, bool Offline) Appearance(DeviceState? state)
     {
         if (state is null)
-            return ("idle", null, null, false, null);
+            return ("idle", null, false);
         if (!state.Connected && !state.KeepLastChargeVisible)
-            return ("offline", null, null, true, null);
+            return ("offline", null, true);
 
         var readings = state.DisplayReadings;
         BatteryReading? reading = readings.FirstOrDefault(value => value.Label is "" or "Основной" && value.Percent.HasValue)
             ?? readings.Where(value => value.Percent.HasValue).OrderBy(value => value.Percent).FirstOrDefault()
             ?? readings.FirstOrDefault(value => value.Level.HasValue);
         string key = reading?.Text ?? "unknown";
-        return (state.IsLastReading ? $"last:{key}" : key, reading?.Percent, reading?.Level, false, reading?.CompactPercent);
+        return (state.IsLastReading ? $"last:{key}" : key, reading, false);
     }
 
-    public static bool IsLowCharge(int? percent, BatteryLevel? level, int threshold) =>
-        percent is int charge ? charge <= threshold : level is BatteryLevel.Empty or BatteryLevel.Low;
-
-    public static Icon Create(string? compactPercent, BatteryLevel? level, bool offline, bool lastReading, bool lowCharge)
+    public static Icon Create(BatteryReading? reading, bool offline, bool lastReading, bool lowCharge)
     {
         using var bitmap = new Bitmap(32, 32);
         using var graphics = Graphics.FromImage(bitmap);
@@ -42,8 +39,15 @@ internal static class TrayIcon
         graphics.FillRoundedRectangle(background, new RectangleF(1, 1, 30, 30), new SizeF(7, 7));
         graphics.FillRoundedRectangle(foreground, new RectangleF(5, 7, 21, 18), new SizeF(3, 3));
         graphics.FillRectangle(foreground, 26, 13, 3, 6);
-        if (compactPercent is not null)
+        if (reading is { IsTenPercentRange: true, Minimum: int minimum })
         {
+            // A range will not fit in a tray icon. Fill only the confirmed portion.
+            graphics.FillRectangle(background, 7, 9, 17, 14);
+            graphics.FillRectangle(foreground, 8, 10, 15 * minimum / 100f, 12);
+        }
+        else if (reading?.Percent is int percent)
+        {
+            string compactPercent = percent.ToString();
             using var text = new SolidBrush(tile);
             using var font = new Font("Segoe UI", compactPercent.Length >= 3 ? 11 : 15, FontStyle.Bold, GraphicsUnit.Pixel);
             using var format = StringFormat.GenericTypographic;
@@ -61,7 +65,7 @@ internal static class TrayIcon
         else
         {
             using var bars = new SolidBrush(tile);
-            int count = level switch { BatteryLevel.Full => 3, BatteryLevel.Medium => 2, BatteryLevel.Low => 1, _ => 0 };
+            int count = reading?.Level switch { BatteryLevel.Full => 3, BatteryLevel.Medium => 2, BatteryLevel.Low => 1, _ => 0 };
             for (int i = 0; i < count; i++)
                 graphics.FillRectangle(bars, 8 + 5 * i, 11, 4, 10);
             if (count == 0)

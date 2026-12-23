@@ -95,12 +95,12 @@ internal sealed record DualSenseBattery(string Path, string Name, bool IsBluetoo
 
     internal static int? BatteryPercent(byte status)
     {
-        // HID levels 0..9 mean 0–9%, 10–19%, …, 90–99%. Use midpoints for the strip, graph and threshold.
+        // Store midpoints for compatibility with existing history. Display the reported range.
         int level = status & 0x0F;
         return (status >> 4) switch
         {
             0 or 1 when level <= 10 => Math.Min(level * 10 + 5, 100),
-            2 when level != 0x0C => 100,
+            2 when level <= 10 => 100,
             _ => null
         };
     }

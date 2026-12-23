@@ -149,6 +149,15 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
         return index < status.Length && status[index] <= 100 ? status[index] : null;
     }
 
+    internal static BatteryReading LatestReading(string label, int? percent, DateTimeOffset? observedAt,
+        int? statusPercent, DateTimeOffset? statusObservedAt, byte powerState)
+    {
+        bool useStatus = statusPercent.HasValue && (!percent.HasValue || statusObservedAt > observedAt);
+        int? level = useStatus ? statusPercent : percent;
+        return new BatteryReading(label, level, ObservedAt: useStatus ? statusObservedAt : observedAt,
+            Charging: DecodePowerState(powerState, level));
+    }
+
     private sealed class BatteryPart(GattCharacteristic characteristic, string label, GattCharacteristic? statusCharacteristic,
         Action onChanged) : IDisposable
     {
@@ -168,11 +177,7 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
             get
             {
                 lock (gate)
-                {
-                    int? level = percent ?? statusPercent;
-                    return new BatteryReading(label, level, ObservedAt: percent.HasValue ? observedAt : statusObservedAt,
-                        Charging: DecodePowerState(powerState, level));
-                }
+                    return LatestReading(label, percent, observedAt, statusPercent, statusObservedAt, powerState);
             }
         }
 
