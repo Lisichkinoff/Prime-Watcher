@@ -10,6 +10,7 @@ internal sealed record IndicatorOptions
     public int IconSize { get; init; } = 16;
     public int FontSize { get; init; } = 13;
     public int Spacing { get; init; } = 8;
+    public int ValueTransparency { get; init; }
     public bool UseColors { get; init; } = true;
     public IndicatorColor Low { get; init; } = IndicatorColor.Red;
     public IndicatorColor Medium { get; init; } = IndicatorColor.Amber;
@@ -21,6 +22,7 @@ internal sealed record IndicatorOptions
         IconSize = Math.Clamp(IconSize, 12, 22),
         FontSize = Math.Clamp(FontSize, 10, 17),
         Spacing = Math.Clamp(Spacing, 4, 24),
+        ValueTransparency = Math.Clamp(ValueTransparency, 0, 100),
         Low = Enum.IsDefined(Low) ? Low : IndicatorColor.Red,
         Medium = Enum.IsDefined(Medium) ? Medium : IndicatorColor.Amber,
         High = Enum.IsDefined(High) ? High : IndicatorColor.Green,

@@ -51,6 +51,7 @@ internal sealed class TaskbarIndicators : Window
         HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
     };
     private readonly DispatcherTimer layoutTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
     private readonly DispatcherTimer orderTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly DispatcherTimer dragTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly WinEventCallback orderChanged;
@@ -100,6 +101,7 @@ internal sealed class TaskbarIndicators : Window
         Title = "Prime Watcher · Индикаторы заряда";
         Content = row;
         layoutTimer.Tick += (_, _) => _ = RefreshAsync();
+        hoverTimer.Tick += (_, _) => UpdateHover();
         orderChanged = (_, _, _, _, _, _, _) => KeepWindowAbove();
         orderTimer.Tick += (_, _) => KeepWindowAbove();
         dragTimer.Tick += (_, _) =>
@@ -293,6 +295,7 @@ internal sealed class TaskbarIndicators : Window
         placed = null;
         unavailableReads = 0;
         SetMoveMode(false);
+        hoverTimer.Stop();
         RemoveDock();
         Hide();
     }
@@ -462,8 +465,27 @@ internal sealed class TaskbarIndicators : Window
             DrawRow(row, visible, itemWidth, options, light, floating, MoveMode);
             shown = visible;
         }
+        hoverTimer.IsEnabled = !highContrast && !MoveMode && row.Children.OfType<IndicatorCell>().Any(cell => cell.CanReveal);
         return true;
     }
+
+    // Both strip windows pass mouse input through to Explorer. Check screen coordinates
+    // without enabling hit testing or intercepting clicks on the taskbar.
+    private void UpdateHover()
+    {
+        var window = ActiveHandle;
+        if (window == IntPtr.Zero || !IsWindowVisible(window) || !GetWindowRect(window, out var bounds))
+            return;
+        var cursor = Forms.Cursor.Position;
+        int index = HoveredIndex(cursor.X - bounds.Left, cursor.Y - bounds.Top,
+            bounds.Width, bounds.Height, row.Children.Count);
+        for (int i = 0; i < row.Children.Count; i++)
+            if (row.Children[i] is IndicatorCell cell)
+                cell.Reveal(i == index);
+    }
+
+    internal static int HoveredIndex(int x, int y, int width, int height, int count) =>
+        x >= 0 && x < width && y >= 0 && y < height && count > 0 ? x * count / width : -1;
 
     private void ShowAt(int x, int y, int width, int height, IntPtr shellTaskbar)
     {
@@ -612,7 +634,8 @@ internal sealed class TaskbarIndicators : Window
                 settings.LowChargeFor(device.Device));
             return new Indicator(device.Device.Kind, value,
                 $"{settings.DeviceName(device.Device)} · {device.Charge} · {device.Detail}",
-                selected, device.IsLastReading, color, device.IsCharging, settings.TaskbarOrderIndex(device.Device.Id));
+                selected, device.IsLastReading, color, device.IsCharging, settings.TaskbarOrderIndex(device.Device.Id),
+                appearance.Reading?.IsLow(settings.LowChargeFor(device.Device)) == true);
         }).ToArray();
 
     private static double ItemWidth(Indicator[] items, AppSettings settings) =>
@@ -655,14 +678,13 @@ internal sealed class TaskbarIndicators : Window
 
     private static FrameworkElement CreateItem(Indicator indicator, Brush foreground, Brush charging, double width, IndicatorOptions options)
     {
-        var item = new Grid
+        var item = new IndicatorCell
         {
             Width = width,
             Height = RowHeight,
             VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent,
-            ToolTip = indicator.Description,
-            Opacity = indicator.LastReading ? 0.72 : 1
+            ToolTip = indicator.Description
         };
         AutomationProperties.SetName(item, indicator.Description);
         var group = new StackPanel
@@ -675,6 +697,7 @@ internal sealed class TaskbarIndicators : Window
         item.Children.Add(group);
         var glyph = new Grid
         {
+            Opacity = indicator.LastReading ? 0.72 : 1,
             Width = options.IconSize,
             Height = options.IconSize,
             Margin = new Thickness(0, 0, indicator.Value is null ? 0 : 6, 0),
@@ -695,7 +718,7 @@ internal sealed class TaskbarIndicators : Window
         group.Children.Add(glyph);
         if (indicator.Value is not null)
         {
-            group.Children.Add(new TextBlock
+            var label = new TextBlock
             {
                 Text = indicator.Value,
                 Foreground = foreground,
@@ -706,7 +729,16 @@ internal sealed class TaskbarIndicators : Window
                 UseLayoutRounding = false,
                 Margin = new Thickness(0, 0, 0, 2.0 * options.FontSize / 13),
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            if (indicator.Value.EndsWith('%'))
+            {
+                double opacity = indicator.Low || SystemParameters.HighContrast ? 1
+                    : (indicator.LastReading ? 0.72 : 1) * (100 - options.ValueTransparency) / 100;
+                item.SetPercentage(label, opacity);
+            }
+            else if (indicator.LastReading)
+                label.Opacity = 0.72;
+            group.Children.Add(label);
         }
         if (indicator.Charging)
         {
@@ -728,6 +760,31 @@ internal sealed class TaskbarIndicators : Window
         return item;
     }
 
+    internal sealed class IndicatorCell : Grid
+    {
+        private TextBlock? percentage;
+        private double restingOpacity;
+        public bool CanReveal => percentage is not null;
+
+        public void SetPercentage(TextBlock label, double opacity)
+        {
+            if (opacity >= 1)
+                return;
+            percentage = label;
+            label.Opacity = restingOpacity = opacity;
+            // Settings preview receives native WPF hover events.
+            MouseEnter += (_, _) => Reveal(true);
+            MouseLeave += (_, _) => Reveal(false);
+        }
+
+        public void Reveal(bool hovered)
+        {
+            double opacity = hovered ? 1 : restingOpacity;
+            if (percentage is not null && percentage.Opacity != opacity)
+                percentage.Opacity = opacity;
+        }
+    }
+
     internal static Geometry DeviceGlyph(DeviceKind kind) => Glyphs[kind];
 
     protected override void OnSourceInitialized(EventArgs args)
@@ -744,6 +801,7 @@ internal sealed class TaskbarIndicators : Window
     {
         closed = true;
         enabled = false;
+        hoverTimer.Stop();
         layoutTimer.Stop();
         dragTimer.Stop();
         StopTrackingOrder();
@@ -767,7 +825,7 @@ internal sealed class TaskbarIndicators : Window
 
     private static readonly Geometry ChargingGlyph = Geometry.Parse("M 4,0 L 0,5 3,5 2,9 6,3 3,3 Z");
     internal sealed record Indicator(DeviceKind Kind, string? Value, string Description, bool Selected, bool LastReading,
-        IndicatorColor Color, bool Charging, int Order);
+        IndicatorColor Color, bool Charging, int Order, bool Low);
     private sealed record PreviewState(bool Light, bool Floating, bool HighContrast, bool ShowValues, IndicatorOptions Options);
 
     private delegate void WinEventCallback(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,

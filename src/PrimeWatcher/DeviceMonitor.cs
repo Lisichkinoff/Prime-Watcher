@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -59,7 +60,7 @@ internal sealed class DeviceMonitor : IDisposable
                     var now = DateTimeOffset.UtcNow;
                     var current = history.Update(snapshot.Devices, now);
                     historyStore.Save(current);
-                    timeline.Record(snapshot.Devices, now);
+                    timeline.Record(current.Where(state => state.Connected).Select(state => state.Device), now);
                     Changed?.Invoke(current, snapshot.UsbInterfaces, timeline.Snapshot);
                 }
                 catch (Exception ex) when (!lifetime.IsCancellationRequested)

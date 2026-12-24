@@ -8,15 +8,20 @@ internal static class BatteryForecast
 {
     public const string Learning = "Для прогноза нужна история разряда";
 
-    internal static TimeSpan? Estimate(BatteryTimelineSeries series, BatteryReading current, DateTimeOffset now)
+    internal static TimeSpan? Estimate(BatteryTimelineSeries series, BatteryReading current, DateTimeOffset now,
+        bool mouse = false)
     {
         if (!Eligible(current, now) || series.Points.Length == 0
             || series.Points[^1] is not { Percent: not null, Charging: false, IsTenPercentRange: false } latest
-            || now - latest.At > BatteryTimeline.MaxGap || latest.At > now)
+            || now - latest.At > BatteryTimeline.MaxGap || latest.At > now
+            || Math.Abs(latest.Percent.Value - current.Percent!.Value) > 5)
             return null;
 
+        if (mouse)
+            return MouseRuntime(series.Points, current.Percent.Value, now);
+
         // Count only monitored time. Stop a run at a gap, charge, increase or implausible jump.
-        // A flat tail after the last drop must not make the prediction grow while the mouse sleeps.
+        // A flat tail after the last drop must not make the prediction grow.
         DateTimeOffset runStart = default;
         BatteryTimelinePoint? previous = null;
         double minutes = 0;
@@ -44,6 +49,73 @@ internal static class BatteryForecast
         if (minutes < 30 || consumed < 3 || drops < 2)
             return null;
         return TimeSpan.FromMinutes(minutes * current.Percent!.Value / consumed);
+    }
+
+    // Mice often report in 5% steps. Measure from one real drop to the next, excluding
+    // the partial first step, the unfinished tail and time spent asleep.
+    private static TimeSpan? MouseRuntime(BatteryTimelinePoint[] points, int remaining, DateTimeOffset now)
+    {
+        var steps = new List<(double MinutesPerPoint, int Drop)>();
+        BatteryTimelinePoint? previous = null;
+        bool anchored = false;
+        DateTimeOffset? missingSince = null;
+        double minutes = 0;
+        foreach (var point in points)
+        {
+            if (point.At < now - BatteryTimeline.Retention || point.At > now)
+                continue;
+            if (!point.HasLevel && !point.Charging)
+            {
+                missingSince ??= point.At;
+                continue;
+            }
+            if (point.Charging || point.IsTenPercentRange || point.Percent is not int level)
+            {
+                previous = null;
+                continue;
+            }
+            if (previous?.Percent is int before && point.At > previous.At)
+            {
+                var elapsed = point.At - previous.At;
+                bool gap = elapsed > BatteryTimeline.MaxGap
+                    || missingSince.HasValue && point.At - missingSince.Value > TimeSpan.FromMinutes(2);
+                int drop = before - level;
+                if (!gap)
+                    minutes += elapsed.TotalMinutes;
+                // Unchanged readings are sampled only every five minutes. The first
+                // missing marker ends that observed interval, even before a long sleep.
+                else if (missingSince is { } end && end > previous.At && end - previous.At <= BatteryTimeline.SampleInterval)
+                    minutes += (end - previous.At).TotalMinutes;
+                if (drop != 0)
+                {
+                    // Same level after a pause preserves earlier measured minutes. A change
+                    // during the pause has no known time and cannot anchor the next step.
+                    bool valid = !gap && drop is >= 1 and <= 10;
+                    if (valid && anchored && minutes >= 5)
+                        steps.Add((minutes / drop, drop));
+                    anchored = valid;
+                    minutes = 0;
+                }
+            }
+            else
+            {
+                anchored = false;
+                minutes = 0;
+            }
+            previous = point;
+            missingSince = null;
+        }
+
+        if (steps.Count < 3)
+            return null;
+        steps.Sort((a, b) => a.MinutesPerPoint.CompareTo(b.MinutesPerPoint));
+        int mid = steps.Count / 2;
+        double median = (steps[mid].MinutesPerPoint + steps[(steps.Count - 1) / 2].MinutesPerPoint) / 2;
+        var consistent = steps.Where(step => step.MinutesPerPoint >= median / 2 && step.MinutesPerPoint <= median * 2).ToArray();
+        if (consistent.Length < 3 || consistent.Length * 2 <= steps.Count
+            || consistent.Sum(step => step.Drop * step.MinutesPerPoint) < 60)
+            return null;
+        return TimeSpan.FromMinutes(remaining * median);
     }
 
     private static bool Eligible(BatteryReading reading, DateTimeOffset now) =>
@@ -80,13 +152,16 @@ internal static class BatteryForecast
                     continue;
                 var series = timeline.FirstOrDefault(part => part.DeviceId.Equals(state.Device.Id, StringComparison.OrdinalIgnoreCase)
                     && part.Label == group.Key && part.Ordinal == ordinal);
-                if (series is null || Estimate(series, reading, now) is not TimeSpan time)
+                if (series is null || Estimate(series, reading, now, state.Device.Kind == DeviceKind.Mouse) is not TimeSpan time)
                 {
                     learning = true;
                     continue;
                 }
                 string label = group.Count() > 1 ? $"{group.Key} {ordinal}".Trim() : group.Key;
-                estimates.Add(label.Length == 0 ? $"Осталось ≈ {Duration(time)}" : $"{label} ≈ {Duration(time)}");
+                string duration = state.Device.Kind == DeviceKind.Mouse && time.TotalHours >= 6
+                    ? $"≈ {Math.Round(time.TotalHours, MidpointRounding.AwayFromZero)} ч работы"
+                    : $"≈ {Duration(time)}";
+                estimates.Add(label.Length == 0 ? $"Осталось {duration}" : $"{label} {duration}");
             }
         }
         return estimates.Count > 0 ? string.Join(" · ", estimates)

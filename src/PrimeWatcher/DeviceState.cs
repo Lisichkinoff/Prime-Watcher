@@ -83,6 +83,7 @@ internal sealed record DeviceState(DeviceSample Device, bool Connected,
 internal sealed class DeviceHistory
 {
     private readonly Dictionary<string, DeviceState> states = new(StringComparer.OrdinalIgnoreCase);
+    private readonly BatteryFilter filter = new();
 
     public DeviceHistory(IEnumerable<DeviceState>? saved = null)
     {
@@ -97,15 +98,16 @@ internal sealed class DeviceHistory
         {
             present.Add(sample.Id);
             states.TryGetValue(sample.Id, out DeviceState? previous);
-            var current = !sample.Wireless && previous is { Device.Wireless: true }
-                ? sample with { Wireless = true } : sample;
-            var observed = sample.Readings.Where(value => value.HasLevel)
+            var current = filter.Apply(sample, previous, now);
+            if (!current.Wireless && previous is { Device.Wireless: true })
+                current = current with { Wireless = true };
+            var observed = current.Readings.Where(value => value.HasLevel)
                 .Select(value => (DateTimeOffset?)(value.ObservedAt ?? now)).Max();
             var lastReadings = sample.HasStableIdentity ? previous?.LastReadings ?? [] : [];
             if (sample.HasStableIdentity && observed.HasValue)
             {
                 var savedReadings = lastReadings;
-                lastReadings = sample.Readings.Select(value => value.HasLevel
+                lastReadings = current.Readings.Select(value => value.HasLevel
                         ? value with { Charging = ChargingState.Unknown, ObservedAt = value.ObservedAt ?? now }
                         : savedReadings.FirstOrDefault(saved => saved.Label == value.Label))
                     .OfType<BatteryReading>().ToArray();

@@ -335,7 +335,7 @@
                                                 <TextBlock Text="{Binding Forecast}" FontSize="12" Margin="0,3,0,0"
                                                            Foreground="{StaticResource Muted}" TextWrapping="Wrap"
                                                            Visibility="{Binding HasForecast, Converter={StaticResource VisibleWhenTrue}}"
-                                                           ToolTip="По истории за 7 дней. Нужно от 30 минут наблюдений и минимум два снижения заряда суммарно на 3%." />
+                                                           ToolTip="Оценка по истории разряда за 7 дней. Подробнее на вкладке «История»." />
                                             </StackPanel>
                                             <StackPanel Grid.Column="2" Margin="9,0,0,0" VerticalAlignment="Center">
                                                 <Button FontSize="12" Content="{Binding PinLabel}" Tag="{Binding Id}"
@@ -522,11 +522,12 @@
                                 </Border>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="86" />
+                                        <ColumnDefinition Width="100" />
                                         <ColumnDefinition />
-                                        <ColumnDefinition Width="34" />
+                                        <ColumnDefinition Width="42" />
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="32" />
                                         <RowDefinition Height="32" />
                                         <RowDefinition Height="32" />
                                         <RowDefinition Height="32" />
@@ -546,7 +547,15 @@
                                             IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Интервал между устройствами" />
                                     <TextBlock Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
                                                Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=ItemSpacing}" />
+                                    <TextBlock Grid.Row="3" VerticalAlignment="Center" FontSize="13" Text="Прозрачность" />
+                                    <Slider x:Name="ValueTransparency" Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="100"
+                                            TickFrequency="5" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True"
+                                            ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Прозрачность процентов заряда" />
+                                    <TextBlock Grid.Row="3" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=ValueTransparency, StringFormat={}{0:0}%}" />
                                 </Grid>
+                                <TextBlock Text="При наведении и при низком заряде проценты видны полностью."
+                                           TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,3,0,0" />
                                 <Border Height="1" Margin="0,10,0,8" Background="{StaticResource PanelLine}" />
                                 <CheckBox x:Name="UseIndicatorColors" Content="Цвет по уровню заряда" Click="ColorModeChanged" />
                                 <StackPanel Visibility="{Binding IsChecked, ElementName=UseIndicatorColors, Converter={StaticResource VisibleWhenTrue}}">

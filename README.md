@@ -12,13 +12,17 @@ Select **Settings → Move strip** and drag the indicators to a new position. Re
 
 **Settings → Indicator appearance** adjusts icon size, text size and spacing. The preview updates immediately. Change the colours for low, medium, high and charging states separately or disable the palette to keep the original low-charge warning. The per-device or global low threshold takes priority. Above that threshold, readings up to 50% are medium and the rest are high. A lightning bolt marks active charging. Saved readings are muted.
 
+The transparency slider adjusts percentages from fully visible (0%) to hidden (100%). Icons stay visible. Hover over a device to reveal its percentage. At or below the device's low threshold, the percentage remains fully visible regardless of the warning colour. High contrast also keeps percentages visible.
+
 Use the up and down arrows in **Settings → Devices on the battery strip** to set the order. The strip gives earlier devices priority when space is limited. **Reset order** restores automatic ordering.
 
 Prime Watcher saves the last battery reading and its timestamp for recognized devices with a stable identifier. The device list shows saved readings after a restart and replaces them when fresh data arrives. The taskbar can still show the last reading for a sleeping wireless mouse or keyboard in a muted color. A dash indicates that a battery reading is unavailable. Controllers that report a battery level display bars. For devices that report charging status, the panel shows when charging is in progress or complete.
 
 Open **History** and select a device to see readings for the past 24 hours or seven days. Each reported battery has its own chart with charging marks and gaps for missing readings. Prime Watcher starts recording when it receives a reading from an identifiable device and keeps up to seven days of data locally.
 
-**Devices** and **History** estimate remaining runtime from the last seven days of observed discharge for each battery. The estimate requires at least 30 minutes of measured discharge and two drops totalling at least three percentage points. Gaps, charging, increases, stale readings and coarse levels or ranges are excluded. Remaining time assumes similar future use.
+Prime Watcher checks sudden percentage changes and increases without a charging signal against subsequent readings from the same source. During confirmation, the panel and timeline retain the previous reading and its timestamp. A repeated cached Bluetooth reading counts only once.
+
+**Devices** and **History** estimate remaining runtime from the last seven days of discharge for each battery. For mice, the app uses the median time per percentage point across complete discharge steps. At least three consistent intervals totalling an hour are required. Brief interruptions of up to two minutes are tolerated. Longer pauses at an unchanged level preserve earlier observed time while excluding the interruption. Changes during long gaps cannot establish a discharge rate. Other devices require 30 minutes of recorded discharge and two drops totalling at least three percentage points. The estimate assumes similar future use and excludes charging, stale readings and coarse levels or ranges.
 
 Select **Configure** on a device to set its display name and low-battery threshold. Leave either field blank to use the device name or the global threshold. The **Diagnostics** tab shows the battery data source and a list of USB HID interfaces with VID/PID, HID usage, and receiver read results where available. **Save diagnostics** writes those details to a JSON file in the location you choose and omits raw device paths.
 
@@ -64,15 +68,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.0.13
+./scripts/package.ps1 -Version 1.0.14
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.0.13/`. Put up to three short bullets in `release-notes/1.0.13.md` for the in-app update summary. Add `release-notes/1.0.13.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.13` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.0.14/`. Put up to three short bullets in `release-notes/1.0.14.md` for the in-app update summary. Add `release-notes/1.0.14.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.14` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.0.13\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.0.14\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

@@ -22,7 +22,7 @@ internal sealed class BatteryTimeline
     private static readonly JsonSerializerOptions JsonOptions = new() { IgnoreReadOnlyProperties = true };
     internal static readonly TimeSpan Retention = TimeSpan.FromDays(7);
     internal static readonly TimeSpan MaxGap = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan SampleInterval = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan SampleInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ChangeInterval = TimeSpan.FromMinutes(1);
     private const int MaxPoints = 12_000;
 

@@ -45,9 +45,13 @@ internal partial class TrayPanel
             string.Equals(item.Device.Id, id, StringComparison.OrdinalIgnoreCase));
         var forecast = device is null ? null : BatteryForecast.ForDevice(device, currentTimeline, DateTimeOffset.UtcNow);
         HistoryRemaining.Text = forecast;
-        ForecastNote.Text = forecast == BatteryForecast.Learning
-            ? "Нужно от 30 минут наблюдений и минимум два снижения заряда в сумме на 3 процентных пункта или больше."
-            : "Оценка по расходу за последние 7 дней. Время работы зависит от нагрузки.";
+        ForecastNote.Text = device?.Device.Kind == DeviceKind.Mouse
+            ? forecast == BatteryForecast.Learning
+                ? "Нужно не менее часа наблюдений и трёх сопоставимых интервалов между снижениями заряда."
+                : "Часы работы при похожей нагрузке за последние 7 дней. Длительные перерывы и зарядка исключены."
+            : forecast == BatteryForecast.Learning
+                ? "Нужно от 30 минут наблюдений и минимум два снижения заряда в сумме на 3 процентных пункта или больше."
+                : "Оценка по расходу за последние 7 дней. Время работы зависит от нагрузки.";
         HistoryForecast.Visibility = forecast is null ? Visibility.Collapsed : Visibility.Visible;
     }
 

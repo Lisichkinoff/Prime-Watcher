@@ -152,6 +152,7 @@ internal partial class TrayPanel : Window
         IconSize.Value = options.IconSize;
         ValueSize.Value = options.FontSize;
         ItemSpacing.Value = options.Spacing;
+        ValueTransparency.Value = options.ValueTransparency;
         UseIndicatorColors.IsChecked = options.UseColors;
         LowColor.SelectedValue = options.Low;
         MediumColor.SelectedValue = options.Medium;
@@ -478,7 +479,8 @@ internal partial class TrayPanel : Window
             {
                 Indicators = settings.Indicators with
                 {
-                    IconSize = (int)IconSize.Value, FontSize = (int)ValueSize.Value, Spacing = (int)ItemSpacing.Value
+                    IconSize = (int)IconSize.Value, FontSize = (int)ValueSize.Value, Spacing = (int)ItemSpacing.Value,
+                    ValueTransparency = (int)ValueTransparency.Value
                 }
             });
     }

@@ -22,6 +22,9 @@ internal static class Program
             ("G705 LIGHTSPEED discovery, HID++ queries and sleeping mouse", LogitechG705),
             ("HyperX, SONiX and LIGHTSPEED match only known HID reports", ReceiverProfiles),
             ("Runtime forecast ignores gaps, charging and ranges", Forecast),
+            ("Mouse runtime uses complete discharge steps and excludes sleep", MouseForecast),
+            ("Sudden changes require independent battery readings", BatteryChanges),
+            ("Percent opacity follows hover and per-device warnings", Opacity),
             ("Indicator options persist and respect thresholds", IndicatorCustomization),
             ("DualSense USB and Bluetooth reports preserve charge ranges", DualSenseReports),
             ("DualSense prefers reported percentages and fills missing levels", DualSenseSources),
@@ -177,17 +180,140 @@ internal static class Program
             && BatteryForecast.Estimate(series, reading, now.AddMinutes(11)) == null,
             "Require sufficient history and a current percentage.");
         var mouse = new DeviceHistory().Update([Sample("mouse", DeviceKind.Mouse, reading)], now).Single();
-        Require(BatteryForecast.ForDevice(mouse, [series], now) == "Осталось ≈ 10 ч"
+        Require(BatteryForecast.ForDevice(mouse, [series], now) == BatteryForecast.Learning
             && BatteryForecast.ForDevice(mouse, [series with { DeviceId = "other" }], now) == BatteryForecast.Learning
             && BatteryForecast.ForDevice(mouse with { Connected = false }, [series], now) == null,
-            "Forecast follows the connected device only.");
+            "The partial first interval does not count towards the mouse minimum.");
+    }
+
+    private static void MouseForecast()
+    {
+        var start = DateTimeOffset.UtcNow.AddDays(-1);
+        var points = new List<BatteryTimelinePoint>();
+        var at = start;
+        int level = 90;
+        points.Add(new(at, level));
+        void Step(int minutes)
+        {
+            for (int i = 0; i < minutes; i += 5)
+            {
+                at = at.AddMinutes(5);
+                if (i + 5 == minutes)
+                    level -= 5;
+                points.Add(new(at, level));
+            }
+        }
+        Step(5); // partial initial step
+        Step(60);
+        at = at.AddMinutes(5);
+        points.Add(new(at, level));
+        points.Add(new(at.AddSeconds(15)));
+        at = at.AddMinutes(1);
+        points.Add(new(at, level));
+        at = at.AddMinutes(4);
+        points.Add(new(at, level));
+        points.Add(new(at.AddMinutes(1)));
+        at = at.AddHours(8);
+        points.Add(new(at, level));
+        Step(50);
+        Step(60);
+        Step(5); // outlier
+        Step(60);
+        var series = new BatteryTimelineSeries("mouse", "Mouse", "", 1, points.ToArray());
+        var mouse = new DeviceHistory().Update([Sample("mouse", DeviceKind.Mouse, new BatteryReading("", level))], at).Single();
+        Require(BatteryForecast.ForDevice(mouse, [series], at) == "Осталось ≈ 12 ч работы",
+            "A 5% step per hour at 60% gives 12 working hours, excluding eight hours of sleep.");
+        Require(BatteryForecast.ForDevice(mouse, [series with { DeviceId = "other" }], at) == BatteryForecast.Learning,
+            "Only the matching device contributes.");
+        var sparse = series with { Points = points.Where(p => p.At >= at.AddMinutes(-125)).ToArray() };
+        Require(BatteryForecast.ForDevice(mouse, [sparse], at) == BatteryForecast.Learning,
+            "Two steps and an outlier are not enough to forecast.");
+        var cycles = new List<BatteryTimelinePoint>();
+        for (int i = 0; i < 3; i++)
+        {
+            var t = start.AddHours(i * 4);
+            cycles.AddRange([new(t, 100, Charging: true), new(t.AddMinutes(1), 100), new(t.AddMinutes(2), 95),
+                new(t.AddMinutes(7), 95), new(t.AddMinutes(12)), new(t.AddMinutes(122), 95),
+                new(t.AddMinutes(127), 95), new(t.AddMinutes(132), 90)]);
+        }
+        Require(BatteryForecast.Estimate(series with { Points = cycles.ToArray() }, new("", 90), cycles[^1].At, mouse: true)
+            == TimeSpan.FromHours(6), "Count ten minutes before the gap marker and ten after reconnecting, excluding sleep.");
+    }
+
+    private static void BatteryChanges()
+    {
+        var history = new DeviceHistory();
+        var now = DateTimeOffset.UtcNow;
+        DeviceState Read(int seconds, int level, int? observed = null, ChargingState charging = ChargingState.Unknown) =>
+            history.Update([Sample("mouse", DeviceKind.Mouse, new BatteryReading("", level,
+                ObservedAt: observed.HasValue ? now.AddSeconds(observed.Value) : null, Charging: charging))],
+                now.AddSeconds(seconds)).Single();
+        Require(Read(0, 45).Charge == "45%" && Read(10, 70).Charge == "45%" && Read(20, 75).Charge == "45%",
+            "45 to 70 to 75 is not a confirmed increase.");
+        var cached = Read(50, 75, 20);
+        Require(cached.ObservedAt == now && cached.LastReadings.Single().Percent == 45 && Read(55, 75, 20).Charge == "45%",
+            "Repeated cached notifications don't count or refresh the last saved value.");
+        Require(Read(60, 75).Charge == "45%" && Read(75, 75).Charge == "75%", "Repeated real readings correct the baseline.");
+        Require(Read(90, 12).Charge == "75%" && Read(105, 75).Charge == "75%" && Read(120, 12).Charge == "75%"
+            && Read(135, 12).Charge == "12%", "An isolated false low is ignored, a confirmed drop is shown.");
+        Require(Read(150, 17, charging: ChargingState.Charging).IsCharging && Read(165, 16).Charge == "16%"
+            && Read(180, 90, 130).Charge == "16%" && Read(900, 95).Charge == "95%",
+            "Normal charging, stale reports and long disconnections are handled separately.");
+        var pair = new DeviceHistory();
+        pair.Update([Sample("buds", DeviceKind.Headset, new("Left", 55), new("Right", 85))], now);
+        var next = pair.Update([Sample("buds", DeviceKind.Headset, new("Left", 90), new("Right", 84))],
+            now.AddSeconds(15)).Single();
+        Require(next.DisplayReadings[0].Percent == 55 && next.DisplayReadings[1].Percent == 84,
+            "An outlier in one battery does not delay a different battery.");
+        using var folder = new ScratchFolder();
+        var timeline = new BatteryTimeline(Path.Combine(folder.Path, "test.json"), now);
+        var monitor = new DeviceHistory();
+        foreach (var (second, percent) in new[] { (0, 45), (75, 70), (85, 75), (100, 45) })
+        {
+            var at = now.AddSeconds(second);
+            var states = monitor.Update([Sample("mouse", DeviceKind.Mouse, new BatteryReading("", percent))], at);
+            timeline.Record(states.Select(s => s.Device), at);
+        }
+        Require(timeline.Snapshot.Single().Points is [{ Percent: 45 }],
+            "Rejected jumps are absent from history even after a sample interval for changes.");
+    }
+
+    private static void Opacity()
+    {
+        var settings = new AppSettings { Indicators = new() { ValueTransparency = 65, Low = IndicatorColor.Lilac } }
+            .WithDeviceSettings("keyboard", new(null, 40));
+        var row = new StackPanel();
+        TaskbarIndicators.RenderPreview(row, IndicatorDevices(), settings);
+        var cells = row.Children.Cast<TaskbarIndicators.IndicatorCell>().ToArray();
+        var values = Descendants(row).OfType<TextBlock>().ToArray();
+        Require(values[2].Opacity == 1, "The per-device low threshold reveals values regardless of warning colour.");
+        if (!SystemParameters.HighContrast)
+        {
+            Require(values[0].Opacity == 0.35 && cells[0].Opacity == 1, "Only the percentage is dimmed.");
+            cells[0].Reveal(true);
+            Require(values[0].Opacity == 1 && values[1].Opacity == 0.35, "Hover affects only one device.");
+            cells[0].Reveal(false);
+            Require(values[0].Opacity == 0.35, "Leaving restores transparency.");
+        }
+        Require(TaskbarIndicators.HoveredIndex(126, 20, 250, 45, 2) == 1
+            && TaskbarIndicators.HoveredIndex(124, 20, 250, 45, 2) == 0
+            && TaskbarIndicators.HoveredIndex(250, 20, 250, 45, 2) == -1
+            && TaskbarIndicators.HoveredIndex(0, -1, 250, 45, 2) == -1, "Use scaled window coordinates.");
+        TaskbarIndicators.RenderPreview(row, IndicatorDevices(), settings with
+        {
+            TaskbarLowCharge = 60,
+            Indicators = settings.Indicators with { ValueTransparency = 100, UseColors = false }
+        });
+        var hidden = Descendants(row).OfType<TextBlock>().ToArray();
+        Require(hidden[0].Opacity == (SystemParameters.HighContrast ? 1 : 0) && hidden[1].Opacity == 1,
+            "At maximum transparency, the global threshold still reveals percentages with colours disabled.");
     }
 
     private static void IndicatorCustomization()
     {
         var old = JsonSerializer.Deserialize<AppSettings>("{}")!.Normalize();
         Require(old.Indicators == new IndicatorOptions(), "Older settings use defaults.");
-        var options = new IndicatorOptions { High = IndicatorColor.Lilac, IconSize = 22, FontSize = 17, Spacing = 24 };
+        var options = new IndicatorOptions { High = IndicatorColor.Lilac, IconSize = 22, FontSize = 17, Spacing = 24, ValueTransparency = 55 };
         var restored = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(old with { Indicators = options }))!.Normalize();
         Require(restored.Indicators == options && (options with { IconSize = 500, FontSize = 0, Spacing = -1 }).Normalize()
             is { IconSize: 22, FontSize: 10, Spacing: 4 }, "Options persist and invalid sizes get clamped.");
@@ -498,8 +624,9 @@ internal static class Program
         Control<Slider>("IconSize").Value = 22;
         Control<Slider>("ValueSize").Value = 17;
         Control<Slider>("ItemSpacing").Value = 19;
+        Control<Slider>("ValueTransparency").Value = 65;
         Control<ComboBox>("HighColor").SelectedValue = IndicatorColor.Lilac;
-        Require(settings.Indicators is { IconSize: 22, FontSize: 17, Spacing: 19, High: IndicatorColor.Lilac }
+        Require(settings.Indicators is { IconSize: 22, FontSize: 17, Spacing: 19, ValueTransparency: 65, High: IndicatorColor.Lilac }
             && Descendants(Control<StackPanel>("IndicatorPreview")).OfType<TextBlock>().Any(label => label.FontSize == 17),
             "Size and colour controls update settings and preview.");
         Click(Control<Button>("ResetAppearance"));
