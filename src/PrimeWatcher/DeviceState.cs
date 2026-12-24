@@ -91,14 +91,14 @@ internal sealed class DeviceHistory
             states[state.Device.Id] = state;
     }
 
-    public IReadOnlyList<DeviceState> Update(IEnumerable<DeviceSample> samples, DateTimeOffset now)
+    public IReadOnlyList<DeviceState> Update(IEnumerable<DeviceSample> samples, DateTimeOffset now, bool mouseStill = false)
     {
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (DeviceSample sample in samples)
         {
             present.Add(sample.Id);
             states.TryGetValue(sample.Id, out DeviceState? previous);
-            var current = filter.Apply(sample, previous, now);
+            var current = filter.Apply(sample, previous, now, mouseStill);
             if (!current.Wireless && previous is { Device.Wireless: true })
                 current = current with { Wireless = true };
             var observed = current.Readings.Where(value => value.HasLevel)

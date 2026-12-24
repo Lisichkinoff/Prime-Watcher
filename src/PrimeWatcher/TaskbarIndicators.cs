@@ -697,7 +697,6 @@ internal sealed class TaskbarIndicators : Window
         item.Children.Add(group);
         var glyph = new Grid
         {
-            Opacity = indicator.LastReading ? 0.72 : 1,
             Width = options.IconSize,
             Height = options.IconSize,
             Margin = new Thickness(0, 0, indicator.Value is null ? 0 : 6, 0),
@@ -730,14 +729,6 @@ internal sealed class TaskbarIndicators : Window
                 Margin = new Thickness(0, 0, 0, 2.0 * options.FontSize / 13),
                 VerticalAlignment = VerticalAlignment.Center
             };
-            if (indicator.Value.EndsWith('%'))
-            {
-                double opacity = indicator.Low || SystemParameters.HighContrast ? 1
-                    : (indicator.LastReading ? 0.72 : 1) * (100 - options.ValueTransparency) / 100;
-                item.SetPercentage(label, opacity);
-            }
-            else if (indicator.LastReading)
-                label.Opacity = 0.72;
             group.Children.Add(label);
         }
         if (indicator.Charging)
@@ -757,21 +748,21 @@ internal sealed class TaskbarIndicators : Window
             else
                 group.Children.Add(bolt);
         }
+        if (!indicator.Low && !SystemParameters.HighContrast)
+            item.SetRestingOpacity((indicator.LastReading ? 0.72 : 1) * (100 - options.ValueTransparency) / 100);
         return item;
     }
 
     internal sealed class IndicatorCell : Grid
     {
-        private TextBlock? percentage;
-        private double restingOpacity;
-        public bool CanReveal => percentage is not null;
+        private double restingOpacity = 1;
+        public bool CanReveal => restingOpacity < 1;
 
-        public void SetPercentage(TextBlock label, double opacity)
+        public void SetRestingOpacity(double opacity)
         {
             if (opacity >= 1)
                 return;
-            percentage = label;
-            label.Opacity = restingOpacity = opacity;
+            Opacity = restingOpacity = opacity;
             // Settings preview receives native WPF hover events.
             MouseEnter += (_, _) => Reveal(true);
             MouseLeave += (_, _) => Reveal(false);
@@ -780,8 +771,8 @@ internal sealed class TaskbarIndicators : Window
         public void Reveal(bool hovered)
         {
             double opacity = hovered ? 1 : restingOpacity;
-            if (percentage is not null && percentage.Opacity != opacity)
-                percentage.Opacity = opacity;
+            if (Opacity != opacity)
+                Opacity = opacity;
         }
     }
 

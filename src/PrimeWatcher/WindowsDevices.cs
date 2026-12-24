@@ -170,7 +170,10 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             InterfaceDevice chosen = group.OrderByDescending(item => item.DualSense is not null)
                 .ThenByDescending(item => item.Percent.HasValue)
                 .ThenByDescending(item => item.Wireless || LooksWireless(item.Name)).First();
+            // A LIGHTSPEED receiver remains present while its mouse sleeps. Its Windows
+            // properties cannot establish a live mouse reading or charging state.
             int receiverIndex = group.Key.Handled ? samples.FindIndex(sample => sample.Id == group.Key.Id
+                && sample.Receiver == ReceiverStatus.None
                 && (sample.Readings.Count == 0 || sample.Readings is [{ Charging: ChargingState.Unknown }])) : -1;
             if (group.Key.Handled && receiverIndex < 0)
                 continue;
@@ -182,9 +185,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 var receiver = samples[receiverIndex];
                 var (merged, mergedSource) = AddBatteryFallback(receiver.Readings, receiver.BatterySource,
                     battery, "Windows device property");
-                samples[receiverIndex] = receiver with { Readings = merged, BatterySource = mergedSource,
-                    Receiver = receiver.Receiver == ReceiverStatus.ReceiverOnly && merged.Count > 0
-                        ? ReceiverStatus.DeviceResponded : receiver.Receiver };
+                samples[receiverIndex] = receiver with { Readings = merged, BatterySource = mergedSource };
                 continue;
             }
 

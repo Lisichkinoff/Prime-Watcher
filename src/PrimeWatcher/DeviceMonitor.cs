@@ -51,6 +51,7 @@ internal sealed class DeviceMonitor : IDisposable
         try
         {
             devices.StartWatching();
+            var previousPosition = System.Windows.Forms.Cursor.Position;
             while (!lifetime.IsCancellationRequested)
             {
                 try
@@ -58,7 +59,9 @@ internal sealed class DeviceMonitor : IDisposable
                     var snapshot = await devices.ScanAsync(lifetime.Token, dualSenseCompatibility);
                     lifetime.Token.ThrowIfCancellationRequested();
                     var now = DateTimeOffset.UtcNow;
-                    var current = history.Update(snapshot.Devices, now);
+                    var position = System.Windows.Forms.Cursor.Position;
+                    var current = history.Update(snapshot.Devices, now, mouseStill: position == previousPosition);
+                    previousPosition = position;
                     historyStore.Save(current);
                     timeline.Record(current.Where(state => state.Connected).Select(state => state.Device), now);
                     Changed?.Invoke(current, snapshot.UsbInterfaces, timeline.Snapshot);

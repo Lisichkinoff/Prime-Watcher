@@ -363,12 +363,15 @@ internal static class ReceiverBatteries
                 name = $"Logitech · {WindowsDevices.KindName(kind.Value)} {slot}";
 
             BatteryReading? reading = null;
+            bool lightspeedMouse = g705 && kind == DeviceKind.Mouse;
             byte unified = await Feature(0x1004);
             if (unified != 0)
             {
                 byte[]? capabilities = await Request(unified, 0);
                 byte[]? status = await Request(unified, 1);
-                if (status is not null)
+                // Treat an empty G705 status as unavailable. A zero accompanied by a
+                // critical level is still valid.
+                if (status is not null && !(lightspeedMouse && status is [0, 0, 0, ..]))
                 {
                     ChargingState charging = LogitechCharging(status[2]);
                     if (status[0] <= 100 && (capabilities is null ? status[0] > 0 : (capabilities[1] & 2) != 0))
@@ -386,8 +389,10 @@ internal static class ReceiverBatteries
                         reading = new("", Charging: charging);
                 }
             }
-            if (reading is null && await Feature(0x1000) is var standard && standard != 0
-                && await Request(standard, 0) is { } battery && battery[0] <= 100)
+            if (reading is null && (!lightspeedMouse || unified == 0)
+                && await Feature(0x1000) is var standard && standard != 0
+                && await Request(standard, 0) is { } battery && battery[0] <= 100
+                && !(lightspeedMouse && battery is [0, 0, 0, ..]))
             {
                 ChargingState charging = battery[2] == 4 ? ChargingState.Charging : LogitechCharging(battery[2]);
                 int? percent = charging switch

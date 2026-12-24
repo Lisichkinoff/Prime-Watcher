@@ -1,6 +1,6 @@
 param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '1.0.14',
+    [string]$Version = '1.0.15',
     [string]$OutputDirectory = 'artifacts'
 )
 

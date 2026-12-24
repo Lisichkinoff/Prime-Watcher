@@ -12,7 +12,7 @@ Select **Settings → Move strip** and drag the indicators to a new position. Re
 
 **Settings → Indicator appearance** adjusts icon size, text size and spacing. The preview updates immediately. Change the colours for low, medium, high and charging states separately or disable the palette to keep the original low-charge warning. The per-device or global low threshold takes priority. Above that threshold, readings up to 50% are medium and the rest are high. A lightning bolt marks active charging. Saved readings are muted.
 
-The transparency slider adjusts percentages from fully visible (0%) to hidden (100%). Icons stay visible. Hover over a device to reveal its percentage. At or below the device's low threshold, the percentage remains fully visible regardless of the warning colour. High contrast also keeps percentages visible.
+The transparency slider adjusts the whole taskbar indicator, including the icon, value and charging symbol, from fully visible (0%) to hidden (100%). Hover over a device to reveal it, including in icons-only mode. At or below its low threshold, the indicator remains fully visible regardless of the warning colour. High contrast also keeps indicators visible.
 
 Use the up and down arrows in **Settings → Devices on the battery strip** to set the order. The strip gives earlier devices priority when space is limited. **Reset order** restores automatic ordering.
 
@@ -53,7 +53,9 @@ Version 1.0.13 adds these receiver profiles. Results depend on the receiver firm
 | [Logitech LIGHTSPEED](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py) | HID++ Unified Battery or Battery Status on `046D` receivers `C539`, `C53A`, `C53D`, `C53F`, `C541`, `C545` and `C54D`. |
 | [SONiX keyboard receivers](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#sonix-keyboard-dongles) | Percentage only on CIDOO QK61 and QK104 Pro, EPOMAKER P75, Royal Kludge R75, NuPhy Air75 V2 and Halo75 V2. The tested QK75 `36B0:30CC` rejected this query and is excluded. |
 
-The Logitech G705 with a [LIGHTSPEED receiver](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py) (`046D:C547`) uses the long HID++ interface (`FF00/0002`). Prime Watcher checks Unified Battery and Battery Status. If only the receiver responds, the panel shows the receiver with the last known reading or an unavailable status. Wake the mouse and select **Diagnostics → Refresh** to retry.
+The Logitech G705 with a [LIGHTSPEED receiver](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py) (`046D:C547`) uses the long HID++ interface (`FF00/0002`). Prime Watcher uses Unified Battery or, if unavailable, Battery Status. It ignores empty status replies and Windows battery properties on the receiver. When the mouse sleeps, the panel shows its last known reading and timestamp if available. Wake the mouse and select **Diagnostics → Refresh** to retry.
+
+For wireless mice, Prime Watcher compares pointer positions at successive battery checks. If the pointer stays in place, an unexpected drop of more than five percentage points without a charging signal leaves the last confirmed reading on screen and a gap in history. A fresh measurement after movement can confirm the drop. The pointer position is kept only in memory and is shared across pointing devices.
 
 DualSense and DualSense Edge report partial charge in 10-point ranges over USB and enhanced Bluetooth HID. Level 7 appears as **70–79%** on the strip, in the device list, in the tray tooltip and in diagnostics. The tray icon uses a fill gauge, the chart shows a band and the low-charge threshold uses the lower bound. A full-charge report gives **100%**. A percentage supplied by Windows or Bluetooth is retained if it agrees with the current HID range or no HID report is available. [PlayStation HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c)
 
@@ -68,15 +70,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.0.14
+./scripts/package.ps1 -Version 1.0.15
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.0.14/`. Put up to three short bullets in `release-notes/1.0.14.md` for the in-app update summary. Add `release-notes/1.0.14.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.14` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.0.15/`. Put up to three short bullets in `release-notes/1.0.15.md` for the in-app update summary. Add `release-notes/1.0.15.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.15` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.0.14\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.0.15\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

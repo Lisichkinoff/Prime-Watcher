@@ -20,11 +20,12 @@ internal static class Program
         {
             ("XInput slots do not retain charge", XInputSlots),
             ("G705 LIGHTSPEED discovery, HID++ queries and sleeping mouse", LogitechG705),
+            ("Idle wireless mouse retains the last confirmed reading until movement", IdleMouse),
             ("HyperX, SONiX and LIGHTSPEED match only known HID reports", ReceiverProfiles),
             ("Runtime forecast ignores gaps, charging and ranges", Forecast),
             ("Mouse runtime uses complete discharge steps and excludes sleep", MouseForecast),
             ("Sudden changes require independent battery readings", BatteryChanges),
-            ("Percent opacity follows hover and per-device warnings", Opacity),
+            ("Icons and values share opacity, hover and per-device warnings", Opacity),
             ("Indicator options persist and respect thresholds", IndicatorCustomization),
             ("DualSense USB and Bluetooth reports preserve charge ranges", DualSenseReports),
             ("DualSense prefers reported percentages and fills missing levels", DualSenseSources),
@@ -86,15 +87,18 @@ internal static class Program
             "The receiver remains visible without inventing a charge or connection.");
 
         bool legacy = false;
+        byte[] status = [67, 4, 1];
         Task<byte[]?> Exchange(byte[] request, Func<byte[], int, bool> matches)
         {
+            if (request[1] != 1 && status[0] == 0)
+                return Task.FromResult<byte[]?>(null);
             Require(request[0] == 0x11 && request[1] == 1, "Use a long report addressed to the paired mouse.");
             byte[]? payload = request[2..] switch
             {
                 [0, 0x0D, 0, 5] => null, // Name lookup timed out.
                 [0, 0x0D, 0x10, 4] => legacy ? [0, 0, 0] : [8, 0, 0],
                 [8, 0x0D, 0, 0] => [0, 3, 0],
-                [8, 0x1D, 0, 0] => [67, 4, 1],
+                [8, 0x1D, 0, 0] => status,
                 [0, 0x0D, 0x10, 0] => [6, 0, 0],
                 [6, 0x0D, 0, 0] => [53, 50, 0],
                 _ => throw new InvalidOperationException("Unexpected HID++ query.")
@@ -118,8 +122,49 @@ internal static class Program
         var sleeping = history.Update([mouse], now.AddSeconds(2)).Single();
         Require(sleeping.IsLastReading && !sleeping.IsCharging && sleeping.Charge.Contains("67%"),
             "Sleeping mouse keeps its last level without an old charging flag.");
+        status = [0, 0, 0];
+        Require(!Query().HasBatteryReading, "An empty unified reply must not become 0% or a legacy value.");
+        status = [0, 1, 0];
+        Require(Query().Charge == "0%", "A genuine critical report remains valid.");
         legacy = true;
         Require(Query().Charge == "53%", "Standard battery query works when unified battery is absent.");
+    }
+
+    private static void IdleMouse()
+    {
+        using var folder = new ScratchFolder();
+        var now = DateTimeOffset.UtcNow;
+        var history = new DeviceHistory();
+        var timeline = new BatteryTimeline(Path.Combine(folder.Path, "test.json"), now);
+        var mouse = ReceiverBatteries.WithG705("test", null).Single();
+        DeviceState Read(int seconds, int? percent, bool still)
+        {
+            var sample = percent is int value ? mouse with
+            {
+                Readings = [new("", value)], Receiver = ReceiverStatus.DeviceResponded, BatterySource = "Logitech HID++"
+            } : mouse;
+            var at = now.AddSeconds(seconds);
+            var state = history.Update([sample], at, mouseStill: still).Single();
+            timeline.Record([state.Device], at);
+            return state;
+        }
+
+        Require(Read(0, 79, false).Charge == "79%", "Read the live G705 percentage.");
+        foreach (var time in new[] { 15, 30, 45, 600, 615, 630 })
+        {
+            var idle = Read(time, time == 15 ? null : 4, true);
+            Require(idle.IsLastReading && idle.ObservedAt == now && !idle.IsCharging
+                && TaskbarIndicators.GetIndicators([idle], new()).Single() is { Value: "79%", Low: false },
+                "Idle reports cannot replace an accepted percentage or trigger a false low warning.");
+        }
+        Require(timeline.Snapshot.Single().Points is [{ Percent: 79 }, { Percent: null }],
+            "The forecast sees a gap instead of false discharge.");
+        Require(Read(645, 78, false).Charge == "78%" && Read(660, 77, true).Charge == "77%",
+            "Wake and normal slow discharge update immediately.");
+        Require(Read(675, 9, true).IsLastReading && Read(690, 9, false).Charge == "9%",
+            "A matching fresh reading after movement confirms an actual low battery.");
+        var low = Read(705, 8, true);
+        Require(TaskbarIndicators.GetIndicators([low], new()).Single().Low, "A genuine low stays visible when idle.");
     }
 
     private static void ReceiverProfiles()
@@ -286,14 +331,16 @@ internal static class Program
         TaskbarIndicators.RenderPreview(row, IndicatorDevices(), settings);
         var cells = row.Children.Cast<TaskbarIndicators.IndicatorCell>().ToArray();
         var values = Descendants(row).OfType<TextBlock>().ToArray();
-        Require(values[2].Opacity == 1, "The per-device low threshold reveals values regardless of warning colour.");
+        Require(cells[2].Opacity == 1, "The per-device low threshold reveals the entire indicator regardless of colour.");
         if (!SystemParameters.HighContrast)
         {
-            Require(values[0].Opacity == 0.35 && cells[0].Opacity == 1, "Only the percentage is dimmed.");
+            Require(cells[0].Opacity == 0.35 && values[0].Opacity == 1
+                && Descendants(cells[0]).OfType<System.Windows.Shapes.Path>().Single().Opacity == 1,
+                "The shared parent dims icon and text exactly once.");
             cells[0].Reveal(true);
-            Require(values[0].Opacity == 1 && values[1].Opacity == 0.35, "Hover affects only one device.");
+            Require(cells[0].Opacity == 1 && cells[1].Opacity == 0.35, "Hover affects only one device.");
             cells[0].Reveal(false);
-            Require(values[0].Opacity == 0.35, "Leaving restores transparency.");
+            Require(cells[0].Opacity == 0.35, "Leaving restores transparency.");
         }
         Require(TaskbarIndicators.HoveredIndex(126, 20, 250, 45, 2) == 1
             && TaskbarIndicators.HoveredIndex(124, 20, 250, 45, 2) == 0
@@ -304,9 +351,15 @@ internal static class Program
             TaskbarLowCharge = 60,
             Indicators = settings.Indicators with { ValueTransparency = 100, UseColors = false }
         });
-        var hidden = Descendants(row).OfType<TextBlock>().ToArray();
+        var hidden = row.Children.Cast<TaskbarIndicators.IndicatorCell>().ToArray();
         Require(hidden[0].Opacity == (SystemParameters.HighContrast ? 1 : 0) && hidden[1].Opacity == 1,
-            "At maximum transparency, the global threshold still reveals percentages with colours disabled.");
+            "The global threshold reveals the entire indicator with colours disabled.");
+        TaskbarIndicators.RenderPreview(row, IndicatorDevices(), settings with { TaskbarShowValues = false });
+        var icons = row.Children.Cast<TaskbarIndicators.IndicatorCell>().ToArray();
+        Require(!Descendants(row).OfType<TextBlock>().Any() && icons[0].Opacity == (SystemParameters.HighContrast ? 1 : 0.35)
+            && icons[2].Opacity == 1, "Transparency and warnings also work in icons-only mode.");
+        icons[0].Reveal(true);
+        Require(icons[0].Opacity == 1, "Hover reveals an icon even without text.");
     }
 
     private static void IndicatorCustomization()
