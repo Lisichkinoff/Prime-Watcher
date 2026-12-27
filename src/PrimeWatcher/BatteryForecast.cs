@@ -29,7 +29,7 @@ internal static class BatteryForecast
         foreach (var point in series.Points)
         {
             if (point.Percent is not int level || point.Charging || point.IsTenPercentRange
-                || point.At < now - BatteryTimeline.Retention)
+                || point.At < now - BatteryTimeline.ForecastWindow || point.At > now)
             {
                 previous = null;
                 continue;
@@ -62,7 +62,7 @@ internal static class BatteryForecast
         double minutes = 0;
         foreach (var point in points)
         {
-            if (point.At < now - BatteryTimeline.Retention || point.At > now)
+            if (point.At < now - BatteryTimeline.ForecastWindow || point.At > now)
                 continue;
             if (!point.HasLevel && !point.Charging)
             {

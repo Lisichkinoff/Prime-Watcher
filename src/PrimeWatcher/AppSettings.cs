@@ -24,6 +24,9 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     public IndicatorPosition? TaskbarPosition { get; init; }
     public string? TaskbarMonitor { get; init; }
     public bool DualSenseCompatibilityMode { get; init; }
+    public bool NotificationsEnabled { get; init; } = true;
+    public bool QuietFullscreen { get; init; } = true;
+    public bool UpdateNotifications { get; init; } = true;
 
     public bool IsTaskbarKindEnabled(DeviceKind kind) => kind != DeviceKind.Other && !TaskbarHiddenKinds.Contains(kind);
     public bool IsTaskbarDeviceEnabled(string id) => !TaskbarHiddenDevices.Contains(id, StringComparer.OrdinalIgnoreCase);
@@ -54,7 +57,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
     public AppSettings WithDeviceSettings(string id, DeviceSettings value)
     {
         var updated = new Dictionary<string, DeviceSettings>(PerDevice, StringComparer.OrdinalIgnoreCase);
-        if (value is { Name: null, LowCharge: null })
+        if (value == new DeviceSettings(null, null))
             updated.Remove(id);
         else
             updated[id] = value;
@@ -105,7 +108,11 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
                 perDevice[id] = value with
                 {
                     Name = string.IsNullOrWhiteSpace(value.Name) ? null : value.Name.Trim(),
-                    LowCharge = value.LowCharge is int charge ? Math.Clamp(charge, 0, 100) : null
+                    LowCharge = value.LowCharge is int charge ? Math.Clamp(charge, 0, 100) : null,
+                    Alerts = value.Alerts is { } alerts ? alerts with
+                    {
+                        Target = alerts.Target is 80 or 90 or 100 ? alerts.Target : 100
+                    } : null
                 };
         return this with
         {
@@ -144,4 +151,6 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
 
 // Positions saved before monitor selection was added use absolute screen coordinates.
 internal sealed record IndicatorPosition(int X, int Y, string? Monitor = null);
-internal sealed record DeviceSettings(string? Name, int? LowCharge);
+internal sealed record DeviceSettings(string? Name, int? LowCharge, AlertOptions? Alerts = null, bool Hidden = false);
+internal sealed record AlertOptions(bool Enabled = true, bool Low = true, bool Steps = false,
+    bool OneHour = false, bool Charged = true, int Target = 100);

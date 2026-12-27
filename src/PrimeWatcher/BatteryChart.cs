@@ -3,13 +3,110 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace PrimeWatcher;
 
-internal sealed class BatteryChart(IReadOnlyList<BatteryTimelinePoint> points, DateTimeOffset from,
-    DateTimeOffset to, bool percentages) : FrameworkElement
+internal sealed class BatteryChart : FrameworkElement
 {
+    private readonly IReadOnlyList<BatteryTimelinePoint> points;
+    private readonly DateTimeOffset from, to;
+    private readonly bool percentages;
+    private readonly TimeSpan? forecast;
+    private DateTimeOffset viewStart, viewEnd;
+    internal event Action<string?>? HoverChanged;
+
+    public BatteryChart(IReadOnlyList<BatteryTimelinePoint> points, DateTimeOffset from, DateTimeOffset to,
+        bool percentages, TimeSpan? forecast = null)
+    {
+        this.points = points;
+        this.from = viewStart = from;
+        this.to = viewEnd = to;
+        this.percentages = percentages;
+        this.forecast = forecast;
+    }
+
+    private double LeftMargin => percentages ? 38 : 54;
+    private TimeSpan Future => forecast is { } time && viewEnd == to
+        ? TimeSpan.FromTicks(Math.Min(time.Ticks, (viewEnd - viewStart).Ticks / 3)) : TimeSpan.Zero;
+
+    private double Fraction(double x) => Math.Clamp((x - LeftMargin) / Math.Max(1, ActualWidth - LeftMargin - 8), 0, 1);
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            return;
+        e.Handled = true;
+        Zoom(Fraction(e.GetPosition(this).X), e.Delta > 0);
+    }
+
+    internal void Zoom(double fraction, bool closer)
+    {
+        var span = viewEnd - viewStart;
+        var next = TimeSpan.FromTicks(Math.Clamp(closer ? span.Ticks / 2 : span.Ticks * 2,
+            Math.Min(TimeSpan.FromMinutes(30).Ticks, (to - from).Ticks), (to - from).Ticks));
+        double anchor = Math.Min(1, fraction * (span + Future) / span);
+        viewStart += (span - next) * anchor;
+        if (viewStart < from)
+            viewStart = from;
+        if (viewStart + next > to)
+            viewStart = to - next;
+        viewEnd = viewStart + next;
+        HoverChanged?.Invoke(null);
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (e.ClickCount == 2)
+        {
+            viewStart = from;
+            viewEnd = to;
+            HoverChanged?.Invoke(null);
+            InvalidateVisual();
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var time = viewStart + (viewEnd + Future - viewStart) * Fraction(e.GetPosition(this).X);
+        HoverChanged?.Invoke(Describe(time));
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        HoverChanged?.Invoke(null);
+    }
+
+    internal string Describe(DateTimeOffset time)
+    {
+        if (time > to && forecast is { } duration && points[^1].Percent is int level)
+            return $"{time.ToLocalTime():dd.MM HH:mm} · Прогноз ≈ {Math.Max(0, level * (1 - (time - to) / duration)):0}%";
+        int lo = 0, hi = points.Count;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (points[mid].At < time)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (lo > 0 && (lo == points.Count || time - points[lo - 1].At < points[lo].At - time))
+            lo--;
+        if (lo == points.Count || points[lo].At < viewStart || points[lo].At > viewEnd
+            || !Value(points[lo], percentages).HasValue
+            || (points[lo].At - time).Duration() > BatteryTimeline.MaxGap)
+            return $"{time.ToLocalTime():dd.MM HH:mm} · Нет замера";
+        var point = points[lo];
+        var reading = new BatteryReading("", point.Percent, point.Level, IsTenPercentRange: point.IsTenPercentRange);
+        return $"{point.At.ToLocalTime():dd.MM HH:mm} · {reading.Text}" + (point.Charging ? " · Зарядка" : "");
+    }
+
     internal static int? Value(BatteryTimelinePoint point, bool percentages) =>
         percentages ? point.Percent : (int?)point.Level;
 
@@ -33,15 +130,14 @@ internal sealed class BatteryChart(IReadOnlyList<BatteryTimelinePoint> points, D
     protected override void OnRender(DrawingContext drawing)
     {
         base.OnRender(drawing);
-        double left = percentages ? 38 : 54;
+        double left = LeftMargin;
         double width = ActualWidth - left - 8;
         double height = ActualHeight - 32;
         if (width <= 0 || height <= 0)
             return;
 
         bool highContrast = SystemParameters.HighContrast;
-        if (highContrast)
-            drawing.DrawRectangle(SystemColors.WindowBrush, null, new Rect(RenderSize));
+        drawing.DrawRectangle(highContrast ? SystemColors.WindowBrush : Brushes.Transparent, null, new Rect(RenderSize));
         Brush labels = highContrast ? SystemColors.WindowTextBrush : new SolidColorBrush(Color.FromRgb(0xB4, 0xB1, 0xC6));
         Brush grid = highContrast ? SystemColors.GrayTextBrush : new SolidColorBrush(Color.FromRgb(0x45, 0x46, 0x58));
         Brush charge = highContrast ? SystemColors.HighlightBrush : new SolidColorBrush(Color.FromRgb(0x82, 0xE4, 0xAA));
@@ -53,7 +149,8 @@ internal sealed class BatteryChart(IReadOnlyList<BatteryTimelinePoint> points, D
         int maximum = percentages ? 100 : 3;
         string[] levels = ["Пусто", "Низкий", "Средний", "Полный"];
         double Y(int value) => 8 + height * (1 - (double)value / maximum);
-        double X(DateTimeOffset at) => left + width * ((at - from) / (to - from));
+        var endTime = viewEnd + Future;
+        double X(DateTimeOffset at) => left + width * ((at - viewStart) / (endTime - viewStart));
         FormattedText Text(string text) => new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             new Typeface("Segoe UI"), 11, labels, pixelsPerDip);
 
@@ -65,10 +162,10 @@ internal sealed class BatteryChart(IReadOnlyList<BatteryTimelinePoint> points, D
             drawing.DrawLine(gridPen, new Point(left, y), new Point(left + width, y));
         }
 
-        string format = to - from > TimeSpan.FromDays(1) ? "dd.MM" : "dd.MM HH:mm";
-        var startLabel = Text(from.ToLocalTime().ToString(format));
-        var endLabel = Text(to.ToLocalTime().ToString(format));
-        var middleLabel = Text((from + (to - from) / 2).ToLocalTime().ToString(format));
+        string format = viewEnd - viewStart > TimeSpan.FromDays(1) ? "dd.MM" : "dd.MM HH:mm";
+        var startLabel = Text(viewStart.ToLocalTime().ToString(format));
+        var endLabel = Text(endTime.ToLocalTime().ToString(format));
+        var middleLabel = Text((viewStart + (endTime - viewStart) / 2).ToLocalTime().ToString(format));
         double bottom = Y(0) + 7;
         drawing.DrawText(startLabel, new Point(left, bottom));
         drawing.DrawText(endLabel, new Point(left + width - endLabel.Width, bottom));
@@ -76,9 +173,23 @@ internal sealed class BatteryChart(IReadOnlyList<BatteryTimelinePoint> points, D
             drawing.DrawText(middleLabel, new Point(left + (width - middleLabel.Width) / 2, bottom));
 
         Point Position(BatteryTimelinePoint point) => new(X(point.At), Y(Value(point, percentages)!.Value));
-        var connected = new HashSet<BatteryTimelinePoint>();
-        foreach (var (start, end) in Segments(points, percentages))
+        if (Future > TimeSpan.Zero && forecast is { } duration && points[^1].Percent is int current)
         {
+            var dashed = new Pen(line, 1.5) { DashStyle = DashStyles.Dash };
+            drawing.DrawLine(gridPen, new Point(X(to), Y(0)), new Point(X(to), Y(100)));
+            drawing.DrawLine(dashed, Position(points[^1]), new Point(X(endTime),
+                Y((int)Math.Round(current * (1 - Future / duration)))));
+        }
+        var visible = points.Where(p => p.At >= viewStart && p.At <= viewEnd).ToArray();
+        var connected = new HashSet<BatteryTimelinePoint>();
+        foreach (var (start, end) in Segments(visible, percentages))
+        {
+            if (start.Charging && end.Charging)
+            {
+                drawing.PushOpacity(0.13);
+                drawing.DrawRectangle(charge, null, new Rect(new Point(X(start.At), Y(maximum)), new Point(X(end.At), Y(0))));
+                drawing.Pop();
+            }
             if (percentages && start.IsTenPercentRange && start.Percent is int midpoint)
             {
                 var band = new Rect(new Point(X(start.At), Y(midpoint + 4)), new Point(X(end.At), Y(midpoint - 5)));
@@ -94,7 +205,7 @@ internal sealed class BatteryChart(IReadOnlyList<BatteryTimelinePoint> points, D
             if (start.IsTenPercentRange == end.IsTenPercentRange)
                 connected.Add(end);
         }
-        foreach (var point in points.Where(point => Value(point, percentages).HasValue))
+        foreach (var point in visible.Where(point => Value(point, percentages).HasValue))
         {
             if (percentages && point.IsTenPercentRange && point.Percent is int midpoint)
                 drawing.DrawLine(point.Charging ? chargePen : linePen, new Point(X(point.At), Y(midpoint - 5)),

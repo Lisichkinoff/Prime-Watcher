@@ -33,6 +33,8 @@ internal static class Program
             ("Last readings survive restart for stable devices", LastReadings),
             ("Timeline samples, stores and prunes charge", Timeline),
             ("Timeline and chart preserve missing measurements", TimelineGaps),
+            ("Battery alerts respect thresholds, snooze, quiet mode and saved settings", AlertChecks),
+            ("History statistics, forecasts and CSV respect gaps and ranges", StatisticsChecks),
             ("Manual order controls indicator layout and capacity", IndicatorOrder),
             ("Taskbar glyph and percentage share a visual centre at common DPI settings", IndicatorAlignment),
             ("History and reorder controls work in the tray panel", Panel)
@@ -523,7 +525,8 @@ internal static class Program
         Require(recovered.Snapshot.All(series => series.DeviceId != xinput.Id), "Anonymous slots do not get a timeline.");
         Require(first.Single(series => series.Label == "Left").Points.Length == 1, "Published snapshots stay unchanged.");
 
-        DateTimeOffset expired = now.AddDays(8);
+        Require(new BatteryTimeline(file, now.AddDays(89)).Snapshot.Count > 0, "Long-term history survives a restart.");
+        DateTimeOffset expired = now.AddDays(91);
         recovered.Record([], expired);
         Require(recovered.Snapshot.Count == 0 && new BatteryTimeline(file, expired).Snapshot.Count == 0,
             "Expired readings are removed from memory and disk.");
@@ -554,6 +557,74 @@ internal static class Program
             "An independently reporting battery keeps its line.");
         Require(!BatteryChart.Segments([new(now, 60), new(now.AddMinutes(11), 59)], true).Any(),
             "The chart breaks across a long interruption even when no empty poll was recorded.");
+    }
+
+    private static void AlertChecks()
+    {
+        var alerts = new BatteryAlerts();
+        var settings = new AppSettings().WithDeviceSettings("audio", new("Гарнитура", 17));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        BatteryAlert? Read(int percent, ChargingState charge = ChargingState.Unknown, bool quiet = false,
+            DateTimeOffset? at = null, BatteryTimelineSeries[]? series = null)
+        {
+            var sample = Sample("audio", DeviceKind.Headset, new BatteryReading("", percent, ObservedAt: at, Charging: charge));
+            return alerts.Check([new DeviceState(sample, true, [], now)], settings, series ?? [], now, quiet);
+        }
+
+        Require(Read(100) is null && Read(18) is null && Read(17, quiet: true) is null &&
+            Read(17, at: now.AddHours(-1)) is null, "No startup full, stale or full-screen warning.");
+        Require(Read(17) is { Name: "Гарнитура", CanSnooze: true } && Read(18) is null && Read(17) is null,
+            "The device threshold applies once, even when the value fluctuates.");
+        alerts.Snooze("audio", now);
+        now = now.AddMinutes(59);
+        Require(Read(12) is null, "Snoozed notifications stay quiet.");
+        now = now.AddMinutes(1);
+        Require(Read(12) is not null && Read(12) is null, "One reminder after an hour.");
+        Require(Read(10, ChargingState.Charging) is null && Read(100, ChargingState.Full, true) is null
+            && Read(100) is { CanSnooze: false } && Read(100) is null, "Charging suppresses low alerts and completion is deferred.");
+        settings = settings.WithDeviceSettings("audio", new(null, null, new(Steps: true, Target: 80)));
+        Require(Read(20) is not null && Read(15) is null && Read(10) is not null && Read(5) is not null && Read(9) is null,
+            "Step warnings only occur when reaching a lower step.");
+        Require(Read(79, ChargingState.Charging) is null && Read(80, ChargingState.Charging) is not null
+            && Read(81, ChargingState.Charging) is null && Read(100) is null, "One alert at the chosen target.");
+        settings = settings.WithDeviceSettings("audio", new(null, null, new(Enabled: false), Hidden: true));
+        settings = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(settings))!.Normalize();
+        Require(Read(3) is null && settings.PerDevice["audio"].Hidden, "Individual mute and hidden flags persist.");
+        settings = new AppSettings { NotificationsEnabled = false };
+        Require(Read(4) is null, "Master switch prevents notifications.");
+        settings = new AppSettings().WithDeviceSettings("audio", new(null, null, new(Low: false, OneHour: true)));
+        BatteryTimelineSeries[] data = [new("audio", "audio", "", 1,
+            [new(now.AddMinutes(-30), 8), new(now.AddMinutes(-20), 7), new(now.AddMinutes(-10), 6), new(now, 5)])];
+        Require(Read(5, series: data) is { CanSnooze: true } && Read(5, series: data) is null, "One-hour warning uses the forecast.");
+    }
+
+    private static void StatisticsChecks()
+    {
+        var now = DateTimeOffset.UtcNow;
+        BatteryTimelinePoint[] points =
+        [
+            new(now.AddMinutes(-90), 94), new(now.AddMinutes(-85), 95, Charging: true),
+            new(now.AddMinutes(-80), 98, Charging: true), new(now.AddMinutes(-75), 100),
+            new(now.AddMinutes(-65), 99), new(now.AddMinutes(-55), 98), new(now.AddMinutes(-45), 97),
+            new(now.AddMinutes(-44)), new(now.AddMinutes(-10), 60), new(now, 60, Charging: true)
+        ];
+        var stats = BatteryStatistics.Calculate(points);
+        Require(stats.Sessions == 2 && stats.AverageCharge == TimeSpan.FromMinutes(10)
+            && stats.LastFull == now.AddMinutes(-75) && stats.DrainPerHour == 6,
+            "A partial charge and missing samples cannot inflate the averages.");
+        Require(BatteryStatistics.Calculate(points[..^1]).SinceCharge == TimeSpan.FromMinutes(30),
+            "Exclude unobserved time after the last charge.");
+        var ranges = new BatteryTimelineSeries("id", "name", "L;R", 1,
+            [new(now.AddDays(-40), 88), new(now, 75, IsTenPercentRange: true)]);
+        using var output = new StringWriter();
+        BatteryStatistics.Export(output, "=test", [ranges], now.AddDays(-30), now);
+        Require(output.ToString().Contains(";70;79;") && !output.ToString().Contains(";88;")
+            && output.ToString().Contains("'=test") && output.ToString().Contains("\"L;R\""),
+            "CSV respects the selected period, quotes fields, protects formula-like names and preserves ranges.");
+        var old = new BatteryTimelineSeries("id", "name", "", 1,
+            [new(now.AddDays(-9), 98), new(now.AddDays(-9).AddMinutes(10), 97),
+             new(now.AddDays(-9).AddMinutes(20), 96), new(now.AddDays(-9).AddMinutes(30), 95), new(now, 93)]);
+        Require(BatteryForecast.Estimate(old, new("", 93), now) is null, "Forecast only learns from the last week.");
     }
 
     private static void IndicatorOrder()
@@ -646,6 +717,23 @@ internal static class Program
         };
         panel.SetOptions(settings);
         panel.Render(devices, [], settings, true, timeline);
+        var root = (FrameworkElement)panel.Content;
+        root.Measure(new Size(432, 600));
+        root.Arrange(new Rect(0, 0, 432, root.DesiredSize.Height));
+        root.UpdateLayout();
+        var cards = Control<ItemsControl>("Devices");
+        Require(Descendants(cards).OfType<ProgressBar>().Any(bar => bar.Value == 80), "Card displays the reported charge.");
+        var menu = Descendants(cards).OfType<ToggleButton>().First();
+        menu.IsChecked = true;
+        root.UpdateLayout();
+        Click(Descendants(cards).OfType<Button>().First(b => Equals(b.Content, "Настроить") && Equals(b.Tag, "headset")));
+        Control<CheckBox>("DeviceHour").IsChecked = true;
+        Control<ComboBox>("TargetCharge").SelectedIndex = 1;
+        Click(Control<Button>("SaveDeviceOptions"));
+        Require(settings.PerDevice["headset"].Alerts is { OneHour: true, Target: 90 }, "Device alert preferences are saved.");
+        root.UpdateLayout();
+        Click(Descendants(cards).OfType<Button>().First(b => Equals(b.Tag, "headset") && b.Content is DockPanel));
+        Require(Control<ComboBox>("HistoryDevice").SelectedIndex == 1, "The device opens its own history.");
         Click(Control<Button>("HistoryTab"));
         var picker = Control<ComboBox>("HistoryDevice");
         CheckPicker(picker);
@@ -657,11 +745,18 @@ internal static class Program
         Require(charts.Children.Count == 1, "Day view only contains batteries with points in the past day.");
         Click(Control<Button>("HistoryWeek"));
         Require(charts.Children.Count == 2, "Week view contains both reported headset batteries.");
+        Click(Control<Button>("HistoryMonth"));
+        Click(Control<Button>("HistoryQuarter"));
+        Require(Control<Button>("ExportHistory").IsEnabled && Equals(Control<Button>("HistoryQuarter").Tag, "Selected"),
+            "Longer periods support CSV export.");
         picker.SelectedIndex = 0;
         Require(charts.Children.Count == 1, "Selecting another device redraws the graph.");
         charts.Measure(new Size(370, 400));
         charts.Arrange(new Rect(0, 0, 370, charts.DesiredSize.Height));
         var graph = Descendants(charts).OfType<BatteryChart>().Single();
+        Require(graph.Describe(now.AddMinutes(-120)).Contains("70–79%") && graph.Describe(now).Contains("Нет замера"),
+            "Hover labels preserve ranges and gaps.");
+        graph.Zoom(1, true);
         int width = (int)Math.Ceiling(graph.ActualWidth);
         int height = (int)Math.Ceiling(graph.ActualHeight);
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
@@ -672,6 +767,12 @@ internal static class Program
             "The WPF chart draws into a bitmap.");
 
         Click(Control<Button>("SettingsTab"));
+        root.UpdateLayout();
+        var master = Control<CheckBox>("Notifications");
+        master.IsChecked = false;
+        master.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        Require(!settings.NotificationsEnabled && !Control<CheckBox>("QuietFullscreen").IsEnabled,
+            "Master switch disables notification settings.");
         CheckPicker(Control<ComboBox>("TaskbarMonitor"));
         CheckPicker(Control<ComboBox>("HighColor"));
         Control<Slider>("IconSize").Value = 22;
@@ -702,6 +803,22 @@ internal static class Program
             "Clicking up saves the device's new position.");
         Click(Control<Button>("ResetIndicatorOrder"));
         Require(settings.TaskbarDeviceOrder.Length == 0, "Reset restores automatic order.");
+        settings = settings with { NotificationsEnabled = true };
+        panel.Render(devices, [], settings, true, timeline);
+        string? snoozed = null;
+        panel.SnoozeRequested += id => snoozed = id;
+        var alert = new BatteryAlert("keyboard", "Keyboard", "Низкий заряд · 12%", true, true);
+        panel.ShowAlert(alert);
+        Click(Control<Button>("SnoozeAlert"));
+        Require(snoozed == "keyboard" && Control<Border>("AlertCard").Visibility == Visibility.Collapsed,
+            "The reminder action targets the device in the notification.");
+        panel.ShowAlert(alert);
+        Click(Control<Button>("MuteAlert"));
+        Require(settings.PerDevice["keyboard"].Alerts is { Enabled: false }, "Mute persists for the alerted device.");
+        root.UpdateLayout();
+        Click(Descendants(cards).OfType<Button>().First(b => Equals(b.Tag, "keyboard") && Equals(b.Content, "Скрыть")));
+        Require(Control<ItemsControl>("HiddenDevices").Items.Count == 1 && cards.Items.Count == 2
+            && settings.PerDevice["keyboard"].Alerts is { Enabled: false }, "Hiding a card preserves its settings.");
         application.Shutdown();
 
         T Control<T>(string name) where T : FrameworkElement => (T)panel.FindName(name);

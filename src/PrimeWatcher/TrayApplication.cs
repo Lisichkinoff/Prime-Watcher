@@ -23,6 +23,8 @@ internal sealed class TrayApplication : IDisposable
     private readonly TrayPanel panel = new();
     private readonly TaskbarIndicators taskbar;
     private readonly DeviceMonitor monitor = new();
+    private readonly BatteryAlerts alerts = new();
+    private BatteryAlert? activeAlert;
     private readonly UpdateManager updates = new(new GithubSource(RepositoryUrl, null, false));
     private readonly DispatcherTimer updateTimer = new();
     private readonly Forms.NotifyIcon tray = new();
@@ -72,6 +74,12 @@ internal sealed class TrayApplication : IDisposable
         tray.ContextMenuStrip = menu;
         tray.BalloonTipClicked += (_, _) =>
         {
+            if (activeAlert is { } alert)
+            {
+                OpenPanel();
+                panel.ShowAlert(alert);
+                return;
+            }
             OpenPanel(PanelView.Settings);
             panel.ScrollToUpdates();
         };
@@ -118,6 +126,7 @@ internal sealed class TrayApplication : IDisposable
         panel.UpdateCheckRequested += CheckUpdates;
         panel.RestartRequested += ApplyUpdate;
         panel.DiagnosticsRefreshRequested += monitor.RequestRefresh;
+        panel.SnoozeRequested += id => alerts.Snooze(id, DateTimeOffset.UtcNow);
         monitor.Changed += (snapshot, usb, recorded) => application.Dispatcher.BeginInvoke(() =>
         {
             if (disposed || application.Dispatcher.HasShutdownStarted)
@@ -127,6 +136,19 @@ internal sealed class TrayApplication : IDisposable
             timeline = recorded;
             scanned = true;
             Render();
+            try
+            {
+                var alert = alerts.Check(devices, settings, timeline, DateTimeOffset.UtcNow,
+                    settings.NotificationsEnabled && settings.QuietFullscreen && Forms.Screen.AllScreens.Any(TaskbarLayout.IsFullscreen));
+                if (alert is not null)
+                {
+                    activeAlert = alert;
+                    string title = alert.Name.Length > 60 ? alert.Name[..59] + "…" : alert.Name;
+                    tray.ShowBalloonTip(7000, title, alert.Message + (alert.CanSnooze
+                        ? "\nНажмите, чтобы отложить напоминание." : ""), Forms.ToolTipIcon.Info);
+                }
+            }
+            catch (Exception ex) { AppLog.Write("Уведомление о заряде", ex); }
         });
         updateTimer.Tick += (_, _) => CheckUpdates();
     }
@@ -195,6 +217,8 @@ internal sealed class TrayApplication : IDisposable
                 AppSettings.RegisterAutoStart(next.AutoStart);
             next.Save();
             settings = next;
+            if (!settings.NotificationsEnabled)
+                alerts.Reset();
             if (settings.DualSenseCompatibilityMode != previous.DualSenseCompatibilityMode)
                 monitor.SetDualSenseCompatibility(settings.DualSenseCompatibilityMode);
         }
@@ -315,7 +339,12 @@ internal sealed class TrayApplication : IDisposable
             string balloon = notes.Length == 0 ? $"Версия {version} установится при следующем запуске." : notes;
             if (balloon.Length > 240)
                 balloon = balloon[..239].TrimEnd() + "…";
-            tray.ShowBalloonTip(5000, $"Prime Watcher {version}", balloon, Forms.ToolTipIcon.Info);
+            if (settings.NotificationsEnabled && settings.UpdateNotifications
+                && !(settings.QuietFullscreen && Forms.Screen.AllScreens.Any(TaskbarLayout.IsFullscreen)))
+            {
+                activeAlert = null;
+                tray.ShowBalloonTip(5000, $"Prime Watcher {version}", balloon, Forms.ToolTipIcon.Info);
+            }
         }
         catch (Exception ex)
         {

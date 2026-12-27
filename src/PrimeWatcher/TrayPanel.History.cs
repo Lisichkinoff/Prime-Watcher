@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using System.Text;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -13,6 +16,7 @@ internal partial class TrayPanel
     private IReadOnlyList<BatteryTimelineSeries> currentTimeline = [];
     private TimeSpan historyRange = TimeSpan.FromDays(1);
     private bool updatingHistory;
+    private DateTimeOffset historyEnd;
 
     private void RefreshHistory()
     {
@@ -59,13 +63,16 @@ internal partial class TrayPanel
     {
         RefreshForecast();
         HistoryCharts.Children.Clear();
+        ExportHistory.IsEnabled = false;
         HistoryRangeEmpty.Visibility = Visibility.Collapsed;
         HistoryChargingLegend.Visibility = Visibility.Collapsed;
         if (HistoryDevice.SelectedItem is not HistoryDeviceOption selected)
             return;
 
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        DateTimeOffset now = historyEnd = DateTimeOffset.UtcNow;
         DateTimeOffset from = now - historyRange;
+        var device = currentDevices.FirstOrDefault(item =>
+            string.Equals(item.Device.Id, selected.Id, StringComparison.OrdinalIgnoreCase));
         var series = currentTimeline.Where(series =>
             string.Equals(series.DeviceId, selected.Id, StringComparison.OrdinalIgnoreCase))
             .OrderBy(series => series.Label, StringComparer.CurrentCultureIgnoreCase).ThenBy(series => series.Ordinal);
@@ -78,32 +85,49 @@ internal partial class TrayPanel
                     title = $"{title} {part.Ordinal}";
                 var points = part.Points.Where(point => point.At >= from && point.At <= now).ToArray();
                 if (points.Any(point => point.Percent.HasValue))
-                    AddHistoryChart(title, points, from, now, percentages: true);
+                {
+                    var reading = device?.HasCurrentReading == true
+                        ? device.Device.Readings.Where(r => r.Label == part.Label).ElementAtOrDefault(part.Ordinal - 1) : null;
+                    var estimate = reading is null ? null : BatteryForecast.Estimate(part, reading, now,
+                        device!.Device.Kind == DeviceKind.Mouse);
+                    AddHistoryChart(title, points, from, now, true, estimate);
+                }
                 if (points.Any(point => point.Level.HasValue))
                     AddHistoryChart(title, points, from, now, percentages: false);
             }
         }
 
+        ExportHistory.IsEnabled = HistoryCharts.Children.Count > 0;
         if (HistoryCharts.Children.Count == 0)
             HistoryRangeEmpty.Visibility = Visibility.Visible;
     }
 
     private void AddHistoryChart(string title, BatteryTimelinePoint[] points, DateTimeOffset from, DateTimeOffset to,
-        bool percentages)
+        bool percentages, TimeSpan? estimate = null)
     {
         var latest = points.Last(point => BatteryChart.Value(point, percentages).HasValue);
         var reading = new BatteryReading("", latest.Percent, latest.Level, IsTenPercentRange: latest.IsTenPercentRange);
         var lastText = $"Последний замер · {reading.Text} · {latest.At.ToLocalTime():dd.MM HH:mm}";
         var body = new StackPanel();
         body.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        body.Children.Add(new TextBlock
+        var details = new TextBlock
         {
             Text = lastText, FontSize = 12, Foreground = (Brush)FindResource("Muted"),
             Margin = new Thickness(0, 3, 0, 4), TextWrapping = TextWrapping.Wrap
-        });
-        var chart = new BatteryChart(points, from, to, percentages) { Height = 142 };
+        };
+        body.Children.Add(details);
+        var chart = new BatteryChart(points, from, to, percentages, estimate) { Height = 150 };
+        chart.HoverChanged += text => details.Text = text ?? lastText;
         AutomationProperties.SetName(chart, $"{title}. {lastText}");
         body.Children.Add(chart);
+        if (estimate.HasValue)
+            body.Children.Add(new TextBlock { Text = "Пунктир показывает прогноз при похожей нагрузке.", FontSize = 12,
+                Foreground = (Brush)FindResource("Muted"), TextWrapping = TextWrapping.Wrap });
+        var stats = BatteryStatistics.Calculate(points.Select(p => BatteryChart.Value(p, percentages).HasValue
+            ? p : new BatteryTimelinePoint(p.At)));
+        foreach (string line in stats.Lines())
+            body.Children.Add(new TextBlock { Text = line, FontSize = 13, Margin = new Thickness(0, 3, 0, 0),
+                TextWrapping = TextWrapping.Wrap });
         if (percentages && points.Any(point => point.IsTenPercentRange))
         {
             body.Children.Add(new TextBlock
@@ -127,14 +151,45 @@ internal partial class TrayPanel
     }
 
     private void HistoryDayClicked(object sender, RoutedEventArgs args) => SetHistoryRange(TimeSpan.FromDays(1));
-    private void HistoryWeekClicked(object sender, RoutedEventArgs args) => SetHistoryRange(BatteryTimeline.Retention);
+    private void HistoryWeekClicked(object sender, RoutedEventArgs args) => SetHistoryRange(TimeSpan.FromDays(7));
+    private void HistoryMonthClicked(object sender, RoutedEventArgs args) => SetHistoryRange(TimeSpan.FromDays(30));
+    private void HistoryQuarterClicked(object sender, RoutedEventArgs args) => SetHistoryRange(BatteryTimeline.Retention);
 
     private void SetHistoryRange(TimeSpan range)
     {
         historyRange = range;
         HistoryDay.Tag = range == TimeSpan.FromDays(1) ? "Selected" : null;
-        HistoryWeek.Tag = range == BatteryTimeline.Retention ? "Selected" : null;
+        HistoryWeek.Tag = range == TimeSpan.FromDays(7) ? "Selected" : null;
+        HistoryMonth.Tag = range == TimeSpan.FromDays(30) ? "Selected" : null;
+        HistoryQuarter.Tag = range == BatteryTimeline.Retention ? "Selected" : null;
         RenderHistoryCharts();
+    }
+
+    private void ExportHistoryClicked(object sender, RoutedEventArgs args)
+    {
+        if (HistoryDevice.SelectedItem is not HistoryDeviceOption selected)
+            return;
+        var end = historyEnd;
+        var series = currentTimeline.Where(s => s.DeviceId.Equals(selected.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var dialog = new SaveFileDialog
+        {
+            Title = "Сохранить историю заряда",
+            FileName = $"PrimeWatcher-{end.ToLocalTime():yyyy-MM-dd}-{historyRange.Days}d.csv",
+            Filter = "CSV (*.csv)|*.csv", DefaultExt = ".csv"
+        };
+        if (dialog.ShowDialog(this) != true)
+            return;
+        try
+        {
+            using (var output = new StreamWriter(dialog.FileName, false, new UTF8Encoding(true)))
+                BatteryStatistics.Export(output, selected.Name, series, end - historyRange, end);
+            ShowNotice($"История сохранена в {Path.GetFileName(dialog.FileName)}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("Экспорт истории", ex);
+            ShowNotice("Не удалось сохранить историю. Выберите другую папку или имя файла.");
+        }
     }
 
     private sealed record HistoryDeviceOption(string Id, string Name);

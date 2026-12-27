@@ -20,11 +20,12 @@ internal sealed record BatteryTimelineSeries(string DeviceId, string DeviceName,
 internal sealed class BatteryTimeline
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { IgnoreReadOnlyProperties = true };
-    internal static readonly TimeSpan Retention = TimeSpan.FromDays(7);
+    internal static readonly TimeSpan Retention = TimeSpan.FromDays(90);
+    internal static readonly TimeSpan ForecastWindow = TimeSpan.FromDays(7);
     internal static readonly TimeSpan MaxGap = TimeSpan.FromMinutes(10);
     internal static readonly TimeSpan SampleInterval = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ChangeInterval = TimeSpan.FromMinutes(1);
-    private const int MaxPoints = 12_000;
+    private const int MaxPoints = 130_000;
 
     private readonly string path;
     private readonly Dictionary<(string Id, string Label, int Ordinal), Track> tracks = [];
@@ -40,7 +41,8 @@ internal sealed class BatteryTimeline
             if (!File.Exists(path))
                 return;
 
-            var saved = JsonSerializer.Deserialize<BatteryTimelineSeries[]>(File.ReadAllText(path), JsonOptions) ?? [];
+            using var input = File.OpenRead(path);
+            var saved = JsonSerializer.Deserialize<BatteryTimelineSeries[]>(input, JsonOptions) ?? [];
             foreach (var series in saved)
             {
                 if (series is null || string.IsNullOrWhiteSpace(series.DeviceId) || string.IsNullOrWhiteSpace(series.DeviceName)
@@ -145,7 +147,8 @@ internal sealed class BatteryTimeline
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             string temporary = path + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(Snapshot, JsonOptions));
+            using (var output = File.Create(temporary))
+                JsonSerializer.Serialize(output, Snapshot, JsonOptions);
             File.Move(temporary, path, overwrite: true);
             dirty = false;
         }

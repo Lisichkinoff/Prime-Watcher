@@ -30,6 +30,7 @@ internal partial class TrayPanel : Window
     public event Action? UpdateCheckRequested;
     public event Action? RestartRequested;
     public event Action? DiagnosticsRefreshRequested;
+    public event Action<string>? SnoozeRequested;
     private Point anchor;
     private IReadOnlyList<DeviceState> currentDevices = [];
     private IReadOnlyList<UsbInterfaceDiagnostic> currentUsbInterfaces = [];
@@ -51,7 +52,7 @@ internal partial class TrayPanel : Window
         };
         PreviewKeyDown += (_, args) =>
         {
-            if (args.Key == Key.Escape && !HistoryDevice.IsDropDownOpen && !TaskbarMonitor.IsDropDownOpen
+            if (args.Key == Key.Escape && !TargetCharge.IsDropDownOpen && !HistoryDevice.IsDropDownOpen && !TaskbarMonitor.IsDropDownOpen
                 && !LowColor.IsDropDownOpen && !MediumColor.IsDropDownOpen && !HighColor.IsDropDownOpen && !ChargingColor.IsDropDownOpen)
                 Hide();
         };
@@ -69,12 +70,12 @@ internal partial class TrayPanel : Window
         var now = DateTimeOffset.UtcNow;
         var rows = devices.Where(device => device.ShowInPanel)
             .OrderByDescending(device => device.HasCurrentReading)
-            .Select(device => new Row(device.Device.Id, settings.DeviceName(device.Device), device.Charge,
-                device.Detail, BatteryForecast.ForDevice(device, timeline, now), device.Device.Kind,
-                string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase),
-                device.Device.HasStableIdentity, ChargeBrush(device, settings))).ToArray();
-        if (Devices.ItemsSource is not Row[] current || !current.SequenceEqual(rows))
-            Devices.ItemsSource = rows;
+            .Select(device => MakeRow(device, settings, timeline, now)).ToArray();
+        SetRows(Devices, rows.Where(row => row.Connected && !row.Hidden));
+        SetRows(OfflineDevices, rows.Where(row => !row.Connected && !row.Hidden), OfflineSection, "Отключённые");
+        SetRows(HiddenDevices, rows.Where(row => row.Hidden), HiddenSection, "Скрытые");
+        if (!settings.NotificationsEnabled)
+            AlertCard.Visibility = Visibility.Collapsed;
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         Empty.Text = scanned ? "Нет показаний заряда." : "Поиск подключённых устройств…";
 
@@ -137,6 +138,9 @@ internal partial class TrayPanel : Window
     {
         settingOptions = true;
         AutoStart.IsChecked = settings.AutoStart;
+        Notifications.IsChecked = settings.NotificationsEnabled;
+        QuietFullscreen.IsChecked = settings.QuietFullscreen;
+        UpdateAlerts.IsChecked = settings.UpdateNotifications;
         ShowTaskbarIndicators.IsChecked = settings.ShowTaskbarIndicators;
         TaskbarShowOverFullscreen.IsChecked = settings.TaskbarShowOverFullscreen;
         TaskbarShowValues.IsChecked = settings.TaskbarShowValues;
@@ -242,6 +246,8 @@ internal partial class TrayPanel : Window
         UpdateNotes.Text = notes;
         UpdateNotesBlock.Visibility = notes.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
+
+    private void DismissNotice(object sender, RoutedEventArgs args) => Notice.Visibility = Visibility.Collapsed;
 
     public void ShowNotice(string message)
     {
@@ -349,6 +355,13 @@ internal partial class TrayPanel : Window
         DeviceEditorTitle.Text = state.Device.Name;
         DeviceNameInput.Text = value?.Name ?? "";
         DeviceThresholdInput.Text = value?.LowCharge?.ToString() ?? "";
+        var alerts = value?.Alerts ?? new AlertOptions();
+        DeviceAlerts.IsChecked = alerts.Enabled;
+        DeviceLow.IsChecked = alerts.Low;
+        DeviceSteps.IsChecked = alerts.Steps;
+        DeviceHour.IsChecked = alerts.OneHour;
+        DeviceCharged.IsChecked = alerts.Charged;
+        TargetCharge.SelectedIndex = (alerts.Target - 80) / 10;
         DeviceEditorError.Visibility = Visibility.Collapsed;
         SelectView(PanelView.Devices);
         DeviceEditor.Visibility = Visibility.Visible;
@@ -374,8 +387,12 @@ internal partial class TrayPanel : Window
             return;
         }
 
+        var alerts = new AlertOptions(DeviceAlerts.IsChecked == true, DeviceLow.IsChecked == true,
+            DeviceSteps.IsChecked == true, DeviceHour.IsChecked == true, DeviceCharged.IsChecked == true,
+            80 + TargetCharge.SelectedIndex * 10);
         var value = new DeviceSettings(name.Length == 0 ? null : name,
-            threshold.Length == 0 ? null : percent);
+            threshold.Length == 0 ? null : percent, alerts == new AlertOptions() ? null : alerts,
+            currentSettings.PerDevice.GetValueOrDefault(id)?.Hidden == true);
         SettingsChanged?.Invoke(settings => settings.WithDeviceSettings(id, value));
         CloseDeviceEditor();
     }
@@ -546,15 +563,6 @@ internal partial class TrayPanel : Window
     {
         Guide.Visibility = Visibility.Collapsed;
         GuideDismissed?.Invoke();
-    }
-
-    private sealed record Row(string Id, string Name, string Charge, string Detail, string? Forecast, DeviceKind Kind, bool IsPinned,
-        bool CanConfigure, Brush ChargeBrush)
-    {
-        public Geometry Glyph => TaskbarIndicators.DeviceGlyph(Kind);
-        public bool HasForecast => Forecast is not null;
-        public string PinLabel => IsPinned ? "Открепить" : "Закрепить";
-        public string PinDescription => $"{PinLabel} {Name} в трее";
     }
 
     private sealed record DiagnosticRow(string Id, string Name, string Transport, string Charge, bool Unclassified, bool CanConfigure);
