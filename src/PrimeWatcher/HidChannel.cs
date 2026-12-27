@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -6,6 +7,43 @@ using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace PrimeWatcher;
+
+// Synchronous HID feature calls can outlive cancellation. Keep ownership of the handle
+// on the worker, and prevent another poll of that path until the worker has exited.
+internal static class HidPoll
+{
+    private static readonly ConcurrentDictionary<string, byte> Active = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static async Task<T?> RunAsync<T>(string path, Func<CancellationToken, Task<T?>> read,
+        TimeSpan timeout, CancellationToken cancellation) where T : class
+    {
+        if (!Active.TryAdd(path, 0))
+            throw new TimeoutException("Предыдущий опрос HID ещё не завершён.");
+
+        var task = Task.Run(async () =>
+        {
+            try
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                deadline.CancelAfter(timeout);
+                deadline.Token.ThrowIfCancellationRequested();
+                return await read(deadline.Token);
+            }
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+            {
+                throw new TimeoutException("Истекло время опроса HID.");
+            }
+            finally
+            {
+                Active.TryRemove(path, out _);
+            }
+        });
+        // A driver may fail after the caller has already timed out.
+        _ = task.ContinueWith(t => System.Diagnostics.Trace.WriteLine(t.Exception),
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+        return await task.WaitAsync(timeout, cancellation);
+    }
+}
 
 internal sealed class HidChannel : IDisposable
 {
@@ -21,6 +59,7 @@ internal sealed class HidChannel : IDisposable
     private readonly int featureLength;
     private readonly bool allowFeature;
     public int InputLength { get; }
+    public bool ReceivedReport { get; private set; }
 
     private HidChannel(string path, SafeFileHandle handle, HidCaps caps, FileAccess access, bool allowFeature)
     {
@@ -98,6 +137,7 @@ internal sealed class HidChannel : IDisposable
                 int length = await ReadAsync(input, deadline.Token);
                 if (length == 0)
                     return null;
+                ReceivedReport = true;
                 if (matches(input, length))
                     return input[..length];
             }

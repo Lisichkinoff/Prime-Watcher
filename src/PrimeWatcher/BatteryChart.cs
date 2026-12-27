@@ -27,6 +27,19 @@ internal sealed class BatteryChart : FrameworkElement
         this.forecast = forecast;
     }
 
+    internal (DateTimeOffset Start, DateTimeOffset End) View => (viewStart, viewEnd);
+
+    internal void RestoreZoom(BatteryChart previous)
+    {
+        if (previous.viewStart == previous.from && previous.viewEnd == previous.to)
+            return;
+        var span = previous.viewEnd - previous.viewStart;
+        viewStart = previous.viewStart < from ? from : previous.viewStart;
+        if (viewStart + span > to)
+            viewStart = to - span;
+        viewEnd = viewStart + span;
+    }
+
     private double LeftMargin => percentages ? 38 : 54;
     private TimeSpan Future => forecast is { } time && viewEnd == to
         ? TimeSpan.FromTicks(Math.Min(time.Ticks, (viewEnd - viewStart).Ticks / 3)) : TimeSpan.Zero;

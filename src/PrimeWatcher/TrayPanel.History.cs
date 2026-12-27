@@ -17,6 +17,8 @@ internal partial class TrayPanel
     private TimeSpan historyRange = TimeSpan.FromDays(1);
     private bool updatingHistory;
     private DateTimeOffset historyEnd;
+    private readonly Dictionary<(string Label, int Ordinal, bool Percentages), BatteryChart> charts = [];
+    private (string? Id, TimeSpan Range) chartSelection;
 
     private void RefreshHistory()
     {
@@ -62,6 +64,10 @@ internal partial class TrayPanel
     private void RenderHistoryCharts()
     {
         RefreshForecast();
+        var selection = ((HistoryDevice.SelectedItem as HistoryDeviceOption)?.Id, historyRange);
+        if (chartSelection != selection)
+            charts.Clear();
+        chartSelection = selection;
         HistoryCharts.Children.Clear();
         ExportHistory.IsEnabled = false;
         HistoryRangeEmpty.Visibility = Visibility.Collapsed;
@@ -87,13 +93,14 @@ internal partial class TrayPanel
                 if (points.Any(point => point.Percent.HasValue))
                 {
                     var reading = device?.HasCurrentReading == true
-                        ? device.Device.Readings.Where(r => r.Label == part.Label).ElementAtOrDefault(part.Ordinal - 1) : null;
+                        ? BatteryReading.Number(device.Device.Readings).FirstOrDefault(r =>
+                            r.Label == part.Label && r.Ordinal == part.Ordinal) : null;
                     var estimate = reading is null ? null : BatteryForecast.Estimate(part, reading, now,
                         device!.Device.Kind == DeviceKind.Mouse);
-                    AddHistoryChart(title, points, from, now, true, estimate);
+                    AddHistoryChart(part, title, points, from, now, true, estimate);
                 }
                 if (points.Any(point => point.Level.HasValue))
-                    AddHistoryChart(title, points, from, now, percentages: false);
+                    AddHistoryChart(part, title, points, from, now, percentages: false);
             }
         }
 
@@ -102,7 +109,7 @@ internal partial class TrayPanel
             HistoryRangeEmpty.Visibility = Visibility.Visible;
     }
 
-    private void AddHistoryChart(string title, BatteryTimelinePoint[] points, DateTimeOffset from, DateTimeOffset to,
+    private void AddHistoryChart(BatteryTimelineSeries part, string title, BatteryTimelinePoint[] points, DateTimeOffset from, DateTimeOffset to,
         bool percentages, TimeSpan? estimate = null)
     {
         var latest = points.Last(point => BatteryChart.Value(point, percentages).HasValue);
@@ -117,6 +124,10 @@ internal partial class TrayPanel
         };
         body.Children.Add(details);
         var chart = new BatteryChart(points, from, to, percentages, estimate) { Height = 150 };
+        var key = (part.Label, part.Ordinal, percentages);
+        if (charts.TryGetValue(key, out var previous))
+            chart.RestoreZoom(previous);
+        charts[key] = chart;
         chart.HoverChanged += text => details.Text = text ?? lastText;
         AutomationProperties.SetName(chart, $"{title}. {lastText}");
         body.Children.Add(chart);

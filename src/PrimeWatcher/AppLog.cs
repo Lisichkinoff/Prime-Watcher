@@ -8,16 +8,20 @@ internal static class AppLog
 {
     private static readonly object Gate = new();
 
-    public static void Write(string operation, Exception exception)
+    internal static string LogDirectory { get; set; } = AppSettings.DirectoryPath;
+
+    public static void Write(string operation, Exception? exception = null)
     {
-        string entry = $"[{DateTimeOffset.Now:O}] {operation}{Environment.NewLine}{exception}{Environment.NewLine}";
+        string entry = $"[{DateTimeOffset.Now:O}] {typeof(AppLog).Assembly.GetName().Version?.ToString(3)} {operation}{Environment.NewLine}";
+        if (exception is not null)
+            entry += exception + Environment.NewLine;
         Trace.WriteLine(entry);
         try
         {
             lock (Gate)
             {
-                Directory.CreateDirectory(AppSettings.DirectoryPath);
-                string path = Path.Combine(AppSettings.DirectoryPath, "errors.log");
+                Directory.CreateDirectory(LogDirectory);
+                string path = Path.Combine(LogDirectory, "errors.log");
                 if (new FileInfo(path) is { Exists: true, Length: >= 256 * 1024 })
                     File.Move(path, path + ".previous", overwrite: true);
                 File.AppendAllText(path, entry);

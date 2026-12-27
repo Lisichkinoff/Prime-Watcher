@@ -86,25 +86,49 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PrimeWatcherSettings");
     private static readonly string SettingsFile = Path.Combine(DirectoryPath, "settings.json");
 
-    public static AppSettings Load()
+    public static bool ReadCompatibilityMode()
     {
+        try { return JsonStorage.Read<AppSettings>(SettingsFile)?.DualSenseCompatibilityMode == true; }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            Trace.WriteLine(ex);
+            return false;
+        }
+    }
+
+    internal static AppSettings? TryLoad(out bool damaged, string? path = null)
+    {
+        damaged = false;
         try
         {
-            if (File.Exists(SettingsFile) && JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsFile)) is { } saved)
-                return saved.Normalize();
+            var saved = JsonStorage.Load<AppSettings>(path ?? SettingsFile, out damaged);
+            return saved?.Normalize() ?? new(AutoStart: !damaged);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             Trace.WriteLine(ex);
+            return null;
         }
-        return new();
+    }
+
+    public AppSettings ForConnections(IReadOnlyList<DeviceState> devices)
+    {
+        bool Keep(string id) => DeviceSample.IsStableId(id) || devices.Any(d => d.Connected
+            && string.Equals(d.Device.Id, id, StringComparison.OrdinalIgnoreCase));
+        if ((PinnedDevice is null || Keep(PinnedDevice)) && TaskbarHiddenDevices.All(Keep))
+            return this;
+        return this with
+        {
+            PinnedDevice = PinnedDevice is { } id && Keep(id) ? id : null,
+            TaskbarHiddenDevices = TaskbarHiddenDevices.Where(Keep).ToArray()
+        };
     }
 
     internal AppSettings Normalize()
     {
         var perDevice = new Dictionary<string, DeviceSettings>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, value) in PerDevice ?? [])
-            if (value is not null)
+            if (value is not null && DeviceSample.IsStableId(id))
                 perDevice[id] = value with
                 {
                     Name = string.IsNullOrWhiteSpace(value.Name) ? null : value.Name.Trim(),
@@ -117,7 +141,9 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
         return this with
         {
             TaskbarHiddenKinds = TaskbarHiddenKinds ?? [],
-            TaskbarHiddenDevices = TaskbarHiddenDevices ?? [],
+            PinnedDevice = PinnedDevice is { } pin && DeviceSample.IsStableId(pin) ? pin : null,
+            TaskbarHiddenDevices = (TaskbarHiddenDevices ?? []).Where(id => !string.IsNullOrWhiteSpace(id)
+                && DeviceSample.IsStableId(id)).ToArray(),
             TaskbarDeviceOrder = (TaskbarDeviceOrder ?? []).Where(id => !string.IsNullOrWhiteSpace(id) && DeviceSample.IsStableId(id))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             TaskbarLowCharge = Math.Clamp(TaskbarLowCharge, 0, 100),
@@ -126,13 +152,8 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
         };
     }
 
-    public void Save()
-    {
-        Directory.CreateDirectory(DirectoryPath);
-        string temporary = SettingsFile + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(this));
-        File.Move(temporary, SettingsFile, overwrite: true);
-    }
+    public void Save(bool backup = true, string? path = null) =>
+        JsonStorage.Write(path ?? SettingsFile, Normalize(), backup);
 
     public static void RegisterAutoStart(bool enabled)
     {

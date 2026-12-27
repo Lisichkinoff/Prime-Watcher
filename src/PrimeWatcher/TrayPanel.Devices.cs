@@ -18,12 +18,12 @@ internal partial class TrayPanel
         public bool HasBar => Level.HasValue;
         public int Percent => Level ?? 0;
         public bool HasExtra => ExtraCharge is not null;
-        public string PinLabel => IsPinned ? "Открепить" : "Закрепить";
+        public string PinLabel => IsPinned ? "Открепить" : CanConfigure ? "Закрепить" : "Закрепить до отключения";
         public string PinDescription => $"{PinLabel} {Name} в трее";
         public string HideLabel => Hidden ? "Показать" : "Скрыть";
         public string MenuLabel => $"Действия · {Name}";
         public string HistoryLabel => $"{Name} · {ShortCharge} {ExtraCharge} · {Detail} · {Forecast}";
-        public string HistoryTip => CanConfigure ? "Открыть историю заряда" : "История недоступна для слота XInput";
+        public string HistoryTip => CanConfigure ? "Открыть историю заряда" : "История недоступна без постоянного идентификатора";
     }
 
     private Row MakeRow(DeviceState state, AppSettings settings, IReadOnlyList<BatteryTimelineSeries> timeline, DateTimeOffset now)
@@ -92,11 +92,42 @@ internal partial class TrayPanel
             UpdateNotifications = UpdateAlerts.IsChecked == true
         });
 
+    public event Action? OpenUpdatesRequested;
+
+    public void ShowAlertChoices(IEnumerable<BatteryAlert> alerts, bool updates)
+    {
+        SelectView(PanelView.Devices);
+        AlertCard.Visibility = Visibility.Collapsed;
+        AlertChoices.Children.Clear();
+        foreach (var alert in alerts)
+        {
+            var choice = new Button
+            {
+                Content = new TextBlock { Text = $"{alert.Name} · {alert.Message}", TextWrapping = TextWrapping.Wrap },
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            choice.Click += (_, _) => ShowAlert(alert);
+            AlertChoices.Children.Add(choice);
+        }
+        if (updates)
+        {
+            var choice = new Button { Content = "Открыть обновления", Margin = new Thickness(0, 0, 0, 6) };
+            choice.Click += (_, _) =>
+            {
+                AlertChoices.Children.Clear();
+                OpenUpdatesRequested?.Invoke();
+            };
+            AlertChoices.Children.Add(choice);
+        }
+        DeviceView.ScrollToTop();
+    }
+
     public void ShowAlert(BatteryAlert alert)
     {
         if (!currentSettings.NotificationsEnabled)
             return;
         SelectView(PanelView.Devices);
+        AlertChoices.Children.Clear();
         AlertCard.Tag = alert.Id;
         AlertMessage.Text = $"{alert.Name} · {alert.Message}";
         SnoozeAlert.Visibility = alert.CanSnooze ? Visibility.Visible : Visibility.Collapsed;

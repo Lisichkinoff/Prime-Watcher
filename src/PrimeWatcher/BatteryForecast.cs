@@ -120,7 +120,7 @@ internal static class BatteryForecast
 
     private static bool Eligible(BatteryReading reading, DateTimeOffset now) =>
         reading is { Percent: > 0 and <= 100, IsTenPercentRange: false, Charging: ChargingState.Unknown }
-        && (reading.ObservedAt is not DateTimeOffset at || at <= now && now - at <= BatteryTimeline.MaxGap);
+        && !reading.Checking && reading.IsFresh(now);
 
     internal static string Duration(TimeSpan time)
     {
@@ -144,10 +144,9 @@ internal static class BatteryForecast
         bool learning = false;
         foreach (var group in state.Device.Readings.GroupBy(reading => reading.Label))
         {
-            int ordinal = 0;
-            foreach (var reading in group)
+            foreach (var reading in BatteryReading.Number(group))
             {
-                ordinal++;
+                int ordinal = reading.Ordinal;
                 if (!Eligible(reading, now))
                     continue;
                 var series = timeline.FirstOrDefault(part => part.DeviceId.Equals(state.Device.Id, StringComparison.OrdinalIgnoreCase)

@@ -2,7 +2,6 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
-using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace PrimeWatcher;
@@ -16,10 +15,7 @@ internal static class TrayIcon
         if (!state.Connected && !state.KeepLastChargeVisible)
             return ("offline", null, true);
 
-        var readings = state.DisplayReadings;
-        BatteryReading? reading = readings.FirstOrDefault(value => value.Label is "" or "Основной" && value.Percent.HasValue)
-            ?? readings.Where(value => value.Percent.HasValue).OrderBy(value => value.Percent).FirstOrDefault()
-            ?? readings.FirstOrDefault(value => value.Level.HasValue);
+        var reading = state.PrimaryReading;
         string key = reading?.Text ?? "unknown";
         return (state.IsLastReading ? $"last:{key}" : key, reading, false);
     }

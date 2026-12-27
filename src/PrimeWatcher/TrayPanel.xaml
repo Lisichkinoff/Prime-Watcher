@@ -374,6 +374,7 @@
             <Grid>
                 <ScrollViewer x:Name="DeviceView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
+                        <StackPanel x:Name="AlertChoices" />
                         <Border x:Name="AlertCard" Style="{StaticResource Card}" Visibility="Collapsed" Margin="0,0,0,8">
                             <StackPanel>
                                 <TextBlock x:Name="AlertMessage" TextWrapping="Wrap" FontWeight="SemiBold" />
@@ -544,6 +545,8 @@
                             <StackPanel>
                                 <TextBlock Text="Приложение" Style="{StaticResource SectionHeading}" />
                                 <CheckBox x:Name="AutoStart" Content="Запускать при входе в Windows" Click="AutoStartChanged" />
+                                <TextBlock x:Name="AutoStartHint" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
+                                           FontSize="12" Margin="26,3,0,0" Visibility="Collapsed" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Margin="0,0,0,8">

@@ -38,6 +38,10 @@ internal sealed record UsbInterfaceDiagnostic(string Name, string Vid, string Pi
         "ReadingReceived" => "Заряд получен",
         "NoReading" => "Показание заряда не получено",
         "ReadError" => "Ошибка чтения",
+        "OpenFailed" => "Не удалось открыть интерфейс HID",
+        "InvalidReport" => "Нет подходящего ответа о заряде",
+        "NoResponse" => "Приёмник не ответил",
+        "Timeout" => "Истекло время опроса HID",
         "NotProbed" => "Этот интерфейс не опрашивался",
         _ => "Протокол приёмника не определён"
     };
@@ -70,7 +74,12 @@ internal static class DeviceDiagnostics
             item.Transport,
             item.Charge,
             ReceiverOnly = item.Receiver == ReceiverStatus.ReceiverOnly,
-            item.BatterySource
+            item.BatterySource,
+            Checking = item.Readings.Any(r => r.Checking),
+            Batteries = BatteryReading.Number(item.Readings).Select(r => new
+            {
+                r.Label, r.Ordinal, r.ObservedAt, Source = r.Source ?? item.BatterySource, r.Checking
+            })
         });
         var usb = usbInterfaces.Select(item => new
         {

@@ -73,7 +73,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         }
     }
 
-    public async Task<DeviceScan> ScanAsync(CancellationToken cancellation, bool dualSenseCompatibility)
+    public async Task<DeviceScan> ScanAsync(CancellationToken cancellation, bool dualSenseCompatibility, bool manual = false)
     {
         var interfaceTasks = gamepadSelectors.Select(selector => ReadInterfacesAsync(DeviceKind.Gamepad, selector, cancellation))
             .Concat(audioSelectors.Select(selector => ReadInterfacesAsync(null, selector, cancellation)))
@@ -128,7 +128,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                     batteries[leNode.Id] = reader = new BluetoothBattery(leNode.Id, requestRefresh);
             }
 
-            var readings = reader is null ? [] : await reader.ReadAsync(cancellation);
+            var readings = reader is null ? [] : await reader.ReadAsync(cancellation, manual);
             string? source = readings.Count > 0 ? "Bluetooth LE Battery Service" : null;
             if (readings.Count == 0 || (readings.Count == 1
                 && (readings[0].Charging == ChargingState.Unknown || !readings[0].HasLevel)))
@@ -164,14 +164,20 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 samples.Add(sample);
         }
 
+        var logitechReceivers = allInterfaces.Where(item => item.Container != Guid.Empty
+                && item.Usb is { } usb && ReceiverBatteries.IsLogitechReceiver(usb))
+            .Select(item => item.Container).ToHashSet();
         foreach (var group in interfaces.Where(item => !consumed.Contains(item.Key))
             .GroupBy(item => (Id: item.Key, Handled: receivers.Handles(item.Container, item.Instance))))
         {
             InterfaceDevice chosen = group.OrderByDescending(item => item.DualSense is not null)
                 .ThenByDescending(item => item.Percent.HasValue)
                 .ThenByDescending(item => item.Wireless || LooksWireless(item.Name)).First();
-            // A LIGHTSPEED receiver remains present while its mouse sleeps. Its Windows
-            // properties cannot establish a live mouse reading or charging state.
+            // A USB receiver remains present even when its mouse is asleep. A failed
+            // HID++ scan must not create another mouse with the receiver's Windows value.
+            if (group.Any(item => ReceiverBatteries.IsLogitechReceiverMouse(item.Kind, item.Instance,
+                    logitechReceivers.Contains(item.Container))))
+                continue;
             int receiverIndex = group.Key.Handled ? samples.FindIndex(sample => sample.Id == group.Key.Id
                 && sample.Receiver == ReceiverStatus.None
                 && (sample.Readings.Count == 0 || sample.Readings is [{ Charging: ChargingState.Unknown }])) : -1;
@@ -213,32 +219,32 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 samples.Add(sample);
         }
 
-        // XInput exposes slots without hardware identifiers. Only one candidate and one active
-        // slot can be matched unambiguously to give the named controller the fallback level.
-        if (matchedControllers.Count == 1 && xinput.Length == 1)
-        {
-            DeviceSample controller = matchedControllers[0];
-            var (readings, source) = AddBatteryFallback(controller.Readings, controller.BatterySource,
-                xinput[0].Readings.FirstOrDefault(), "XInput");
-            samples.Add(controller with { Readings = readings, BatterySource = source });
-        }
-        else if (matchedControllers.Count == 0)
-        {
-            samples.AddRange(xinput);
-        }
-        else
-        {
-            samples.AddRange(matchedControllers);
-            for (int index = 0; index < xinput.Length - matchedControllers.Count; index++)
-                samples.Add(new DeviceSample($"xinput:unmatched:{index}", $"Геймпад XInput {index + 1}",
-                    DeviceKind.Gamepad, "XInput", []));
-        }
+        samples.AddRange(ResolveControllers(matchedControllers, xinput));
 
         var usb = allInterfaces.Select(item => item.Usb).OfType<UsbHidInterface>()
             .Select(item => UsbInterfaceDiagnostic.Create(item, receivers.Probes.GetValueOrDefault(item.Path)))
             .Distinct().OrderBy(item => item.Vid).ThenBy(item => item.Pid)
             .ThenBy(item => item.InterfaceNumber).ThenBy(item => item.UsagePage).ThenBy(item => item.Usage).ToArray();
         return new DeviceScan(samples, usb);
+    }
+
+    internal static IEnumerable<DeviceSample> ResolveControllers(IReadOnlyList<DeviceSample> named, DeviceSample[] slots)
+    {
+        if (slots.Length == 0)
+            return named;
+        // Only one candidate and one active slot can be matched unambiguously.
+        if (named.Count == 1 && slots.Length == 1)
+        {
+            DeviceSample controller = named[0];
+            var (readings, source) = AddBatteryFallback(controller.Readings, controller.BatterySource,
+                slots[0].Readings.FirstOrDefault(), "XInput");
+            return [controller with { Readings = readings, BatterySource = source }];
+        }
+        if (named.Count == 0 || !named.Any(d => d.HasBatteryReading))
+            return slots;
+        if (named.All(d => d.HasBatteryReading) && named.Count == slots.Length)
+            return named;
+        return named.Where(d => d.HasBatteryReading).Concat(slots.Where(d => d.HasBatteryReading));
     }
 
     private static async Task<InterfaceDevice[]> ReadInterfacesAsync(DeviceKind? kind, string selector, CancellationToken cancellation)
@@ -404,7 +410,16 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
 
         // Check already-active enhanced reports without switching modes to verify a Windows value.
         bool passive = compatibilityMode || readings is [{ Percent: not null }];
-        var hid = await device.ReadAsync(passive, cancellation);
+        BatteryReading? hid;
+        try
+        {
+            hid = await HidPoll.RunAsync(device.Path, token => device.ReadAsync(passive, token),
+                TimeSpan.FromSeconds(2), cancellation);
+        }
+        catch (TimeoutException)
+        {
+            return (readings, source);
+        }
         string hidSource = device.IsBluetooth ? "DualSense Bluetooth HID" : "DualSense USB HID";
         return ResolveDualSense(readings, source, hid, hidSource);
     }

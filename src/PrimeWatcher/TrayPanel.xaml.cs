@@ -39,6 +39,7 @@ internal partial class TrayPanel : Window
     private DeviceOption[] deviceOptions = [];
     private bool settingOptions;
     private bool updatesEnabled;
+    private bool autoStartRequested;
 
     public TrayPanel()
     {
@@ -75,15 +76,19 @@ internal partial class TrayPanel : Window
         SetRows(OfflineDevices, rows.Where(row => !row.Connected && !row.Hidden), OfflineSection, "Отключённые");
         SetRows(HiddenDevices, rows.Where(row => row.Hidden), HiddenSection, "Скрытые");
         if (!settings.NotificationsEnabled)
+        {
             AlertCard.Visibility = Visibility.Collapsed;
+            AlertChoices.Children.Clear();
+        }
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         Empty.Text = scanned ? "Нет показаний заряда." : "Поиск подключённых устройств…";
 
         var diagnostics = devices.Where(device => device.Connected)
             .Select(state => new DiagnosticRow(state.Device.Id, state.Device.Name,
-                state.Device.BatterySource is string source ? $"{state.Device.Transport} · {source}" : state.Device.Transport,
+                DiagnosticSource(state),
                 state.Device.Receiver == ReceiverStatus.ReceiverOnly ? "Приёмник подключён. Разбудите мышь и обновите список."
-                    : state.HasCurrentReading ? state.Charge : "Показания заряда не получены",
+                    : state.Checking ? $"{state.Charge} · Перепроверяем заряд"
+                    : state.HasCurrentReading || state.IsLastReading ? state.Charge : "Показания заряда не получены",
                 state.Device.Kind == DeviceKind.Other, state.Device.Kind != DeviceKind.Other && state.Device.HasStableIdentity))
             .ToArray();
         if (DiagnosticDevices.ItemsSource is not DiagnosticRow[] currentDiagnostics || !currentDiagnostics.SequenceEqual(diagnostics))
@@ -127,7 +132,7 @@ internal partial class TrayPanel : Window
     {
         if (!device.HasCurrentReading)
             return (Brush)FindResource("Muted");
-        var reading = device.Device.Readings.OrderBy(value => value.Minimum ?? int.MaxValue).FirstOrDefault();
+        var reading = device.PrimaryReading;
         var color = settings.Indicators.ColorFor(reading, device.IsCharging, false, settings.LowChargeFor(device.Device));
         if (!settings.Indicators.UseColors && device.IsCharging)
             return (Brush)FindResource("Charging");
@@ -137,7 +142,8 @@ internal partial class TrayPanel : Window
     public void SetOptions(AppSettings settings)
     {
         settingOptions = true;
-        AutoStart.IsChecked = settings.AutoStart;
+        autoStartRequested = settings.AutoStart;
+        AutoStart.IsChecked = updatesEnabled && autoStartRequested;
         Notifications.IsChecked = settings.NotificationsEnabled;
         QuietFullscreen.IsChecked = settings.QuietFullscreen;
         UpdateAlerts.IsChecked = settings.UpdateNotifications;
@@ -226,8 +232,25 @@ internal partial class TrayPanel : Window
     public void SetUpdateVersion(string version, bool enabled)
     {
         updatesEnabled = enabled;
-        InstalledVersion.Text = $"Установлена версия {version}";
+        AutoStart.IsEnabled = enabled;
+        AutoStart.IsChecked = enabled && autoStartRequested;
+        AutoStartHint.Text = enabled ? "" : "Автозапуск доступен после установки Prime Watcher.";
+        AutoStartHint.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+        InstalledVersion.Text = enabled ? $"Установлена версия {version}" : $"Версия {version} · Без установки";
         CheckForUpdates.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public void ShowAutoStartError()
+    {
+        AutoStartHint.Text = "Не удалось изменить автозапуск в Windows. Проверьте права доступа.";
+        AutoStartHint.Visibility = Visibility.Visible;
+        ShowNotice(AutoStartHint.Text);
+    }
+
+    public void ClearAutoStartError()
+    {
+        if (updatesEnabled)
+            AutoStartHint.Visibility = Visibility.Collapsed;
     }
 
     public void ShowUpdate(string message, bool ready = false, bool busy = false, int? progress = null)
@@ -563,6 +586,16 @@ internal partial class TrayPanel : Window
     {
         Guide.Visibility = Visibility.Collapsed;
         GuideDismissed?.Invoke();
+    }
+
+    private static string DiagnosticSource(DeviceState state)
+    {
+        string source = state.Device.Transport;
+        if (state.Device.BatterySource is { } name && state.HasCurrentReading)
+            source += $" · {name}";
+        if (state.ObservedAt is { } time)
+            source += $" · Замер {time.ToLocalTime():dd.MM HH:mm:ss}";
+        return source;
     }
 
     private sealed record DiagnosticRow(string Id, string Name, string Transport, string Charge, bool Unclassified, bool CanConfigure);

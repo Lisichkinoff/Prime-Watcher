@@ -12,6 +12,7 @@ internal sealed class BatteryAlerts
     {
         public int? LastPercent;
         public bool Charging;
+        public int? Target;
         public bool TargetSent;
         public bool TargetPending;
         public int? LowSent;
@@ -59,18 +60,24 @@ internal sealed class BatteryAlerts
 
             foreach (var group in sample.Readings.GroupBy(r => r.Label))
             {
-                int ordinal = 0;
-                foreach (var reading in group)
+                foreach (var reading in BatteryReading.Number(group))
                 {
-                    var key = (sample.Id.ToUpperInvariant(), group.Key, ++ordinal);
-                    if (reading.ObservedAt is { } at && (at > now || now - at > BatteryTimeline.MaxGap))
+                    int ordinal = reading.Ordinal;
+                    var key = (sample.Id.ToUpperInvariant(), group.Key, ordinal);
+                    if (reading.Checking || !reading.IsFresh(now) || !reading.HasLevel && reading.Charging == ChargingState.Unknown)
                         continue;
                     if (!states.TryGetValue(key, out var state))
                         states[key] = state = new();
                     bool charging = reading.Charging == ChargingState.Charging;
                     bool full = reading.Charging == ChargingState.Full || reading.Minimum == 100;
                     int? level = full ? 100 : reading.Minimum;
-                    bool reached = level >= options.Target;
+                    int? target = options.Charged ? options.Target : null;
+                    if (state.Target != target)
+                    {
+                        state.Target = target;
+                        state.TargetSent = state.TargetPending = false;
+                    }
+                    bool reached = level >= target;
                     if (level <= options.Target - 3)
                         state.TargetSent = state.TargetPending = false;
                     if (reached && !state.TargetSent && (state.Charging || state.LastPercent < options.Target))
@@ -96,9 +103,10 @@ internal sealed class BatteryAlerts
                         continue;
 
                     string? message = null;
-                    if (options.Charged && state.TargetPending)
+                    bool targetAlert = options.Charged && state.TargetPending;
+                    if (targetAlert)
                     {
-                        message = full ? "Полностью заряжено" : "Достигнут заданный заряд";
+                        message = full && !charging ? "Полностью заряжено" : "Достигнут заданный заряд";
                         state.TargetPending = false;
                         state.TargetSent = true;
                     }
@@ -135,7 +143,7 @@ internal sealed class BatteryAlerts
                     string label = group.Count() > 1 ? $"{group.Key} {ordinal}".Trim() : group.Key;
                     string charge = reading.HasLevel ? $" · {reading.Text}" : "";
                     result = new BatteryAlert(sample.Id, settings.DeviceName(sample) +
-                        (label.Length == 0 ? "" : $" · {label}"), message + charge, !full && !charging, sample.HasStableIdentity);
+                        (label.Length == 0 ? "" : $" · {label}"), message + charge, !targetAlert, sample.HasStableIdentity);
                 }
             }
         }

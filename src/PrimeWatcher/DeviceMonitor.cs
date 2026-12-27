@@ -16,9 +16,11 @@ internal sealed class DeviceMonitor : IDisposable
     private readonly SemaphoreSlim refresh = new(0, 1);
     private readonly WindowsDevices devices;
     private volatile bool dualSenseCompatibility;
+    private int manualRefresh;
 
     public event Action<IReadOnlyList<DeviceState>, IReadOnlyList<UsbInterfaceDiagnostic>,
         IReadOnlyList<BatteryTimelineSeries>>? Changed;
+    public bool StorageError => historyStore.WriteFailed || timeline.WriteFailed;
     public IReadOnlyList<DeviceState> SavedDevices { get; }
     public IReadOnlyList<BatteryTimelineSeries> SavedTimeline => timeline.Snapshot;
 
@@ -35,6 +37,12 @@ internal sealed class DeviceMonitor : IDisposable
     public void SetDualSenseCompatibility(bool enabled)
     {
         dualSenseCompatibility = enabled;
+        RequestRefresh();
+    }
+
+    public void RequestManualRefresh()
+    {
+        Interlocked.Exchange(ref manualRefresh, 1);
         RequestRefresh();
     }
 
@@ -56,10 +64,12 @@ internal sealed class DeviceMonitor : IDisposable
             {
                 try
                 {
-                    var snapshot = await devices.ScanAsync(lifetime.Token, dualSenseCompatibility);
+                    var snapshot = await devices.ScanAsync(lifetime.Token, dualSenseCompatibility,
+                        Interlocked.Exchange(ref manualRefresh, 0) != 0);
                     lifetime.Token.ThrowIfCancellationRequested();
                     var now = DateTimeOffset.UtcNow;
                     var position = System.Windows.Forms.Cursor.Position;
+                    historyStore.RestoreIfNeeded(history);
                     var current = history.Update(snapshot.Devices, now, mouseStill: position == previousPosition);
                     previousPosition = position;
                     historyStore.Save(current);

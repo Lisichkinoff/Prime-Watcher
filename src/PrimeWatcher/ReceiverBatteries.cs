@@ -27,6 +27,8 @@ internal static class ReceiverBatteries
     private static readonly string[] Properties = [ContainerProperty];
     private static readonly byte[] VgnBatteryQuery =
         [0x08, 0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49];
+    private static readonly ushort[] LogitechReceivers =
+        [0xC52B, 0xC532, 0xC534, 0xC539, 0xC53A, 0xC53D, 0xC53F, 0xC541, 0xC545, 0xC547, 0xC548, 0xC54D];
     private static readonly Receiver[] Receivers =
     [
         new("HyperX", 0x01C0, 1, 0x03F0, [0x02CC, 0x06BE], ReadHyperXAsync),
@@ -44,9 +46,7 @@ internal static class ReceiverBatteries
         Sonix(0x19F5, 0x3245, "NuPhy Air75 V2"),
         Sonix(0x19F5, 0x32F5, "NuPhy Halo75 V2"),
         // Windows puts HID++ long reports (0x11, 20 bytes) on usage 2.
-        new("Logitech HID++", 0xFF00, 2, 0x046D,
-            [0xC52B, 0xC532, 0xC534, 0xC539, 0xC53A, 0xC53D, 0xC53F, 0xC541, 0xC545, 0xC547, 0xC548, 0xC54D],
-            ReadLogitechAsync),
+        new("Logitech HID++", 0xFF00, 2, 0x046D, LogitechReceivers, ReadLogitechAsync),
         new("Logitech HID++", 0xFF00, 1, 0x046D, [0xC52B, 0xC532, 0xC534, 0xC548], ReadLogitechAsync)
     ];
 
@@ -82,9 +82,10 @@ internal static class ReceiverBatteries
                 string protocol = item.Receiver.Protocol;
                 try
                 {
-                    DeviceSample[]? samples = item.G705
-                        ? await ReadLogitechAsync(item.Path, group.Key, cancellation, g705: true)
-                        : await item.Receiver.Read(item.Path, group.Key, cancellation);
+                    DeviceSample[]? samples = await HidPoll.RunAsync(item.Path, token => item.G705
+                        ? ReadLogitechAsync(item.Path, group.Key, token, g705: true)
+                        : item.Receiver.Read(item.Path, group.Key, token),
+                        TimeSpan.FromSeconds(protocol == "Logitech HID++" ? 6 : 3), cancellation);
                     probes[item.Path] = new ReceiverProbe(protocol,
                         samples?.Any(sample => sample.HasBatteryReading) == true ? "ReadingReceived" : "NoReading");
                     if (item.G705)
@@ -95,7 +96,12 @@ internal static class ReceiverBatteries
                 }
                 catch (Exception ex) when (!cancellation.IsCancellationRequested)
                 {
-                    probes[item.Path] = new ReceiverProbe(protocol, "ReadError");
+                    probes[item.Path] = new ReceiverProbe(protocol, ex switch
+                    {
+                        TimeoutException => "Timeout",
+                        ProbeException failure => failure.Result,
+                        _ => "ReadError"
+                    });
                     Trace.WriteLine(ex);
                     if (item.G705)
                         return new ProbeResult(item.Container, WithG705(group.Key, null), probes);
@@ -209,16 +215,22 @@ internal static class ReceiverBatteries
         }
     }
 
+    private sealed class ProbeException(string result) : IOException
+    {
+        public string Result => result;
+    }
+
     private static async Task<DeviceSample[]?> ReadVgnAsync(string path, string id, bool wired, CancellationToken cancellation)
     {
         using var channel = HidChannel.Open(path, 17);
         if (channel is null || channel.InputLength != 17)
-            return null;
+            throw new ProbeException("OpenFailed");
 
         byte[]? response = await channel.ExchangeAsync(VgnBatteryQuery, (report, length) =>
             IsVgnBatteryResponse(report.AsSpan(0, length)), TimeSpan.FromMilliseconds(750), cancellation);
-        return response is null ? null
-            : [new($"windows:{id}:Mouse", wired ? "VGN Dragonfly F1" : "VGN 2.4G Mouse", DeviceKind.Mouse,
+        if (response is null)
+            throw new ProbeException(channel.ReceivedReport ? "InvalidReport" : "NoResponse");
+        return [new($"windows:{id}:Mouse", wired ? "VGN Dragonfly F1" : "VGN 2.4G Mouse", DeviceKind.Mouse,
                 wired ? "USB" : "USB 2,4 ГГц", [VgnBatteryReading(response)], Wireless: !wired)];
     }
 
@@ -288,6 +300,21 @@ internal static class ReceiverBatteries
         usb is { Vendor: 0x046D, Product: 0xC547, UsagePage: 0xFF00, Usage: 2 }
         && usb.Name.Split(' ').Contains("G705", StringComparer.OrdinalIgnoreCase);
 
+    internal static bool IsLogitechReceiver(UsbHidInterface usb) =>
+        usb.Vendor == 0x046D && LogitechReceivers.Contains(usb.Product);
+
+    internal static bool IsLogitechReceiverMouse(DeviceKind kind, string instance, bool receiverContainer)
+    {
+        if (kind != DeviceKind.Mouse || instance.Contains("BTH", StringComparison.OrdinalIgnoreCase))
+            return false;
+        // The Windows mouse interface may have no container ID. Check the USB identity too.
+        const string prefix = "VID_046D&PID_";
+        int index = instance.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+        return receiverContainer || index >= 0 && instance.Length >= index + prefix.Length + 4
+            && ushort.TryParse(instance.AsSpan(index + prefix.Length, 4), System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture, out var product) && LogitechReceivers.Contains(product);
+    }
+
     internal static DeviceSample[] WithG705(string id, DeviceSample[]? samples)
     {
         var mouse = samples?.Where(sample => sample.Kind == DeviceKind.Mouse)
@@ -329,10 +356,10 @@ internal static class ReceiverBatteries
                 return response is not null && response[2] == feature ? response[4..] : null;
             }
 
-            async Task<byte> Feature(ushort number) =>
-                (await Request(0, 0, (byte)(number >> 8), (byte)number))?[0] ?? 0;
+            async Task<byte?> Feature(ushort number) =>
+                (await Request(0, 0, (byte)(number >> 8), (byte)number))?[0];
 
-            byte nameFeature = await Feature(0x0005);
+            byte nameFeature = await Feature(0x0005) ?? 0;
             bool knownMouse = g705 && slot == 1;
             if (nameFeature == 0 && !knownMouse)
                 continue;
@@ -359,59 +386,104 @@ internal static class ReceiverBatteries
                 nameBytes.AddRange(chunk.Take(nameLength - nameBytes.Count));
             }
             string name = Encoding.UTF8.GetString(nameBytes.ToArray()).Trim('\0', ' ');
-            if (name.Length == 0)
+            bool missingName = name.Length == 0 || nameBytes.Count != nameLength;
+            if (missingName)
                 name = $"Logitech · {WindowsDevices.KindName(kind.Value)} {slot}";
 
+            bool mouse = kind == DeviceKind.Mouse;
             BatteryReading? reading = null;
-            bool lightspeedMouse = g705 && kind == DeviceKind.Mouse;
-            byte unified = await Feature(0x1004);
-            if (unified != 0)
+            byte? unified = await Feature(0x1004);
+            if (unified is > 0)
             {
-                byte[]? capabilities = await Request(unified, 0);
-                byte[]? status = await Request(unified, 1);
-                // Treat an empty G705 status as unavailable. A zero accompanied by a
-                // critical level is still valid.
-                if (status is not null && !(lightspeedMouse && status is [0, 0, 0, ..]))
-                {
-                    ChargingState charging = LogitechCharging(status[2]);
-                    if (status[0] <= 100 && (capabilities is null ? status[0] > 0 : (capabilities[1] & 2) != 0))
-                        reading = new("", status[0], Charging: charging);
-                    else if (status[1] is 1 or 2 or 4 or 8)
-                        reading = new("", Level: status[1] switch
-                        {
-                            8 => BatteryLevel.Full,
-                            4 => BatteryLevel.Medium,
-                            _ => BatteryLevel.Low
-                        }, Charging: charging);
-                    else if (charging == ChargingState.Full)
-                        reading = new("", Level: BatteryLevel.Full, Charging: charging);
-                    else if (charging == ChargingState.Charging)
-                        reading = new("", Charging: charging);
-                }
+                byte[]? capabilities = await Request(unified.Value, 0);
+                if ((capabilities is not null || !mouse) && await Request(unified.Value, 1) is { } status)
+                    reading = UnifiedBattery(status, capabilities, mouse);
             }
-            if (reading is null && (!lightspeedMouse || unified == 0)
-                && await Feature(0x1000) is var standard && standard != 0
+
+            // Feature index zero means unsupported. A lookup timeout does not, and
+            // falling back at that point can replace an exact value with a coarse one.
+            byte batteryFeature = unified ?? 0;
+            if (reading is null && (!mouse || unified == 0)
+                && await Feature(0x1000) is byte standard && standard != 0
                 && await Request(standard, 0) is { } battery && battery[0] <= 100
-                && !(lightspeedMouse && battery is [0, 0, 0, ..]))
+                && !(mouse && battery is [0, 0, 0, ..]))
             {
-                ChargingState charging = battery[2] == 4 ? ChargingState.Charging : LogitechCharging(battery[2]);
-                int? percent = charging switch
+                batteryFeature = standard;
+                byte[]? capabilities = mouse ? await Request(standard, 1) : null;
+                if (!mouse || capabilities is not null)
+                    reading = StandardBattery(battery, capabilities);
+            }
+
+            if (mouse && reading is not null)
+            {
+                bool modern = unified is > 0;
+                // Confirm a low percentage on the same slot and feature, including
+                // the first scan when no baseline is available to the history filter.
+                if (reading.Percent is <= 20)
                 {
-                    ChargingState.Full => 100,
-                    ChargingState.Charging when battery[0] == 0 => null,
-                    _ => battery[0]
-                };
-                reading = new("", percent, Charging: charging);
+                    byte[]? check = await Request(batteryFeature, modern ? (byte)1 : (byte)0);
+                    if (check is null || check is [0, 0, 0, ..] || check[2] > (modern ? 3 : 4)
+                        || Math.Abs(check[0] - reading.Percent.Value) > 1)
+                        reading = null;
+                }
+                if (reading is not null)
+                    reading = reading with { Source = modern ? "Logitech HID++ 0x1004" : "Logitech HID++ 0x1000" };
             }
 
             if (nameFeature == 0 && reading is null)
                 continue;
-            devices.Add(new DeviceSample($"receiver:{id}:{slot}:{name}", name, kind.Value, "Logitech USB 2,4 ГГц",
-                reading is null ? [] : [reading], Wireless: true, Receiver: ReceiverStatus.DeviceResponded));
+            string slotId = $"receiver:{id}:{slot}";
+            string key = missingName ? $"anonymous:{slotId}" : $"{slotId}:{name}";
+            devices.Add(new DeviceSample(key, name, kind.Value, "Logitech USB 2,4 ГГц",
+                reading is null ? [] : [reading], Wireless: true, Receiver: ReceiverStatus.DeviceResponded)
+                { LogitechSlot = slotId, MissingName = missingName });
             if (g705 && kind == DeviceKind.Mouse && reading is not null)
                 break;
         }
         return devices.Count == 0 ? null : devices.ToArray();
+    }
+
+    private static BatteryReading? UnifiedBattery(byte[] status, byte[]? capabilities, bool mouse)
+    {
+        if (mouse && (status is [0, 0, 0, ..] || status[2] > 3))
+            return null;
+
+        var charging = LogitechCharging(status[2]);
+        // The level flags and the state-of-charge field are independent in 0x1004.
+        bool percentage = capabilities is null ? !mouse && status[0] > 0 : (capabilities[1] & 2) != 0;
+        if (percentage && status[0] <= 100)
+            return new("", status[0], Charging: charging);
+
+        BatteryLevel? level = status[1] switch
+        {
+            8 => BatteryLevel.Full,
+            4 => BatteryLevel.Medium,
+            1 or 2 => BatteryLevel.Low,
+            _ => charging == ChargingState.Full ? BatteryLevel.Full : null
+        };
+        return level.HasValue || charging != ChargingState.Unknown ? new("", Level: level, Charging: charging) : null;
+    }
+
+    private static BatteryReading? StandardBattery(byte[] battery, byte[]? capabilities)
+    {
+        if (battery[2] > 4)
+            return null;
+        ChargingState charging = battery[2] == 4 ? ChargingState.Charging : LogitechCharging(battery[2]);
+        if (charging == ChargingState.Full)
+            return new("", 100, Charging: charging);
+        if (charging == ChargingState.Charging && battery[0] == 0)
+            return new("", Charging: charging);
+
+        // Battery Status 0x1000 exposes a level count and the mileage flag.
+        // On level-only mice, values like 10, 30 and 90 represent bands.
+        if (capabilities is not null && (capabilities[0] < 10 || (capabilities[1] & 2) == 0))
+            return new("", Level: battery[0] switch
+            {
+                < 30 => BatteryLevel.Low,
+                <= 80 => BatteryLevel.Medium,
+                _ => BatteryLevel.Full
+            }, Charging: charging);
+        return new("", battery[0], Charging: charging);
     }
 
     private static ChargingState LogitechCharging(byte status) => status switch

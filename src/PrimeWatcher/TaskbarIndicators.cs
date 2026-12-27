@@ -18,6 +18,41 @@ using ScreenPoint = System.Drawing.Point;
 
 namespace PrimeWatcher;
 
+internal sealed class DockRetry
+{
+    private IntPtr taskbar;
+    private long next, nextLog;
+    private int lastError;
+    public int Failures { get; private set; }
+
+    public void Reset()
+    {
+        Failures = 0;
+        next = nextLog = 0;
+    }
+
+    public bool CanAttempt(IntPtr parent, long now)
+    {
+        if (parent != taskbar)
+        {
+            taskbar = parent;
+            Reset();
+        }
+        return now >= next;
+    }
+
+    public bool Fail(int code, long now)
+    {
+        Failures++;
+        next = now + (Failures switch { 1 => 5_000, 2 => 30_000, 3 => 120_000, _ => 300_000 });
+        if (code == lastError && now < nextLog)
+            return false;
+        lastError = code;
+        nextLog = now + 900_000;
+        return true;
+    }
+}
+
 internal sealed class TaskbarIndicators : Window
 {
     private const double RowHeight = 30;
@@ -52,14 +87,14 @@ internal sealed class TaskbarIndicators : Window
     };
     private readonly DispatcherTimer layoutTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
-    private readonly DispatcherTimer orderTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
+    private readonly DispatcherTimer orderTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly DispatcherTimer dragTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly WinEventCallback orderChanged;
     private IntPtr handle;
     private HwndSource? dock;
     private IntPtr dockParent;
-    private IntPtr dockRetryParent;
-    private long nextDockAttempt;
+    private readonly DockRetry dockRetry = new();
+    public void ResetDockRetry() => dockRetry.Reset();
     private IntPtr taskbar;
     private IntPtr reorderHook;
     private IntPtr foregroundHook;
@@ -178,6 +213,8 @@ internal sealed class TaskbarIndicators : Window
         enabled = settings.ShowTaskbarIndicators;
         showOverFullscreen = settings.TaskbarShowOverFullscreen;
         floatingPosition = settings.TaskbarPosition;
+        if (selectedMonitor != settings.TaskbarMonitor)
+            dockRetry.Reset();
         selectedMonitor = settings.TaskbarMonitor;
         indicators = GetIndicators(devices, settings);
         options = settings.Indicators;
@@ -340,7 +377,7 @@ internal sealed class TaskbarIndicators : Window
         if (dock is not { IsDisposed: false } || dockParent != parent)
         {
             RemoveDock();
-            if ((dockRetryParent == parent && Environment.TickCount64 < nextDockAttempt) || !AreDpiAwarenessContextsEqual(
+            if (!dockRetry.CanAttempt(parent, Environment.TickCount64) || !AreDpiAwarenessContextsEqual(
                     GetThreadDpiAwarenessContext(), GetWindowDpiAwarenessContext(parent)))
                 return false;
             try
@@ -361,13 +398,9 @@ internal sealed class TaskbarIndicators : Window
                 dock.AddHook(DockWindowMessage);
                 UpdateInputStyle(dock.Handle);
             }
-            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ExternalException)
             {
-                dockRetryParent = parent;
-                nextDockAttempt = Environment.TickCount64 + 5_000;
-                RemoveDock();
-                AppLog.Write("Размещение индикаторов на панели задач", ex);
-                return false;
+                return DockFailed(ex);
             }
         }
 
@@ -378,11 +411,24 @@ internal sealed class TaskbarIndicators : Window
             if (!ScreenToClient(parent, ref local)
                 || !SetWindowPos(dock.Handle, IntPtr.Zero, local.X, local.Y, width, height, NoActivate | ShowWindowFlag))
             {
-                RemoveDock();
-                return false;
+                return DockFailed(new Win32Exception(Marshal.GetLastWin32Error()));
             }
         }
+        if (dockRetry.Failures > 0)
+        {
+            AppLog.Write($"Встраивание в панель задач восстановлено. Неудачных попыток: {dockRetry.Failures}.");
+            dockRetry.Reset();
+        }
         return true;
+    }
+
+    private bool DockFailed(Exception ex)
+    {
+        RemoveDock();
+        int code = ex is Win32Exception win32 ? win32.NativeErrorCode : ex.HResult;
+        if (dockRetry.Fail(code, Environment.TickCount64))
+            AppLog.Write($"Индикаторы в отдельном окне. Код: {code}, попыток: {dockRetry.Failures}.", ex);
+        return false;
     }
 
     private void RemoveDock()
@@ -846,7 +892,7 @@ internal sealed class TaskbarIndicators : Window
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AreDpiAwarenessContextsEqual(IntPtr first, IntPtr second);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ScreenToClient(IntPtr window, ref ScreenPoint point);
 
@@ -871,7 +917,7 @@ internal sealed class TaskbarIndicators : Window
     [DllImport("user32.dll", EntryPoint = "SetWindowLongW")]
     private static extern int SetWindowLong(IntPtr window, int index, int value);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 }

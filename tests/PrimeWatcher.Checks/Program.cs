@@ -11,13 +11,26 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PrimeWatcher;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
     private static int Main()
     {
+        using var logs = new ScratchFolder();
+        AppLog.LogDirectory = logs.Path;
         var checks = new (string Name, Action Run)[]
         {
+            ("Locked and damaged files preserve history and settings", StorageRecovery),
+            ("Stale and disputed values do not produce live warnings", ReadingValidity),
+            ("Paired batteries keep independent values and charging flags", BatteryParts),
+            ("Logitech name timeouts preserve one connection", LogitechIdentity),
+            ("Logitech HID++ separates coarse levels, timeouts and exact low reports", LogitechPercentages),
+            ("Logitech wake-up lows stay out of alerts, history and indicators", LogitechWake),
+            ("Charging targets change independently of snooze and quiet mode", ChargeTargets),
+            ("Last confirmed change before a gap is included in CSV", LastPoint),
+            ("Persistent docking failure slows retries until Explorer changes", DockFailures),
+            ("Slow HID calls cannot block later scans or overlap", SlowHid),
+            ("Ambiguous XInput slots retain independent battery levels", MultipleControllers),
             ("XInput slots do not retain charge", XInputSlots),
             ("G705 LIGHTSPEED discovery, HID++ queries and sleeping mouse", LogitechG705),
             ("Idle wireless mouse retains the last confirmed reading until movement", IdleMouse),
@@ -63,6 +76,9 @@ internal static class Program
         var xinput = Sample("xinput:0", DeviceKind.Gamepad, new BatteryReading("", Level: BatteryLevel.Low));
         var live = history.Update([xinput], now).Single();
         Require(live.HasCurrentReading && live.DisplayReadings.Single().Level == BatteryLevel.Low, "Current level is still displayed.");
+        var pin = new AppSettings(PinnedDevice: live.Device.Id) { TaskbarHiddenDevices = [live.Device.Id] };
+        Require(pin.Normalize() is { PinnedDevice: null, TaskbarHiddenDevices.Length: 0 },
+            "Anonymous preferences never reach the settings file.");
 
         var missing = history.Update([xinput with { Readings = [] }], now.AddSeconds(15)).Single();
         Require(missing.DisplayReadings.Count == 0 && missing.ObservedAt is null, "A slot without live data has no old reading.");
@@ -71,6 +87,9 @@ internal static class Program
         var connected = history.Update([xinput with { Name = "Another gamepad", Readings = [] }], now.AddSeconds(45)).Single();
         Require(connected.Connected && !connected.IsLastReading && connected.DisplayReadings.Count == 0,
             "Another gamepad cannot inherit charge from the previous connection.");
+        Require(pin.ForConnections([connected]) is { PinnedDevice: null, TaskbarHiddenDevices.Length: 0 }
+            && !TaskbarIndicators.GetIndicators([connected], pin).Single().Selected,
+            "A new controller cannot inherit pinning or visibility.");
     }
 
     private static void LogitechG705()
@@ -103,6 +122,7 @@ internal static class Program
                 [8, 0x1D, 0, 0] => status,
                 [0, 0x0D, 0x10, 0] => [6, 0, 0],
                 [6, 0x0D, 0, 0] => [53, 50, 0],
+                [6, 0x1D, 0, 0] => [100, 2, 0],
                 _ => throw new InvalidOperationException("Unexpected HID++ query.")
             };
             if (payload is null)
@@ -163,9 +183,10 @@ internal static class Program
             "The forecast sees a gap instead of false discharge.");
         Require(Read(645, 78, false).Charge == "78%" && Read(660, 77, true).Charge == "77%",
             "Wake and normal slow discharge update immediately.");
-        Require(Read(675, 9, true).IsLastReading && Read(690, 9, false).Charge == "9%",
-            "A matching fresh reading after movement confirms an actual low battery.");
-        var low = Read(705, 8, true);
+        Require(Read(675, 9, true).IsLastReading && Read(690, 9, false).Checking
+            && Read(705, 9, false).Checking && Read(720, 9, false).Charge == "9%",
+            "Only independent active polls confirm an unexpected Logitech low.");
+        var low = Read(735, 8, true);
         Require(TaskbarIndicators.GetIndicators([low], new()).Single().Low, "A genuine low stays visible when idle.");
     }
 
@@ -699,6 +720,13 @@ internal static class Program
     {
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var panel = new TrayPanel();
+        panel.SetOptions(new AppSettings());
+        string version = typeof(TrayPanel).Assembly.GetName().Version!.ToString(3);
+        panel.SetUpdateVersion(version, false);
+        Require(Control<CheckBox>("AutoStart") is { IsEnabled: false, IsChecked: false }
+            && Control<TextBlock>("AutoStartHint").Visibility == Visibility.Visible, "Portable mode explains unavailable startup.");
+        panel.SetUpdateVersion(version, true);
+        Require(Control<CheckBox>("AutoStart").IsEnabled, "An installed copy can change startup.");
         DeviceState[] devices = IndicatorDevices();
         DateTimeOffset now = DateTimeOffset.UtcNow;
         BatteryTimelineSeries[] timeline =
@@ -757,6 +785,10 @@ internal static class Program
         Require(graph.Describe(now.AddMinutes(-120)).Contains("70–79%") && graph.Describe(now).Contains("Нет замера"),
             "Hover labels preserve ranges and gaps.");
         graph.Zoom(1, true);
+        var zoom = graph.View;
+        panel.Render(devices, [], settings, true, [.. timeline, new("extra", "Z", "", 1, [new(now, 45)])]);
+        Click(Control<Button>("HistoryTab"));
+        Require(Descendants(charts).OfType<BatteryChart>().Single().View == zoom, "A new scan preserves the selected chart zoom.");
         int width = (int)Math.Ceiling(graph.ActualWidth);
         int height = (int)Math.Ceiling(graph.ActualHeight);
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
@@ -808,7 +840,8 @@ internal static class Program
         string? snoozed = null;
         panel.SnoozeRequested += id => snoozed = id;
         var alert = new BatteryAlert("keyboard", "Keyboard", "Низкий заряд · 12%", true, true);
-        panel.ShowAlert(alert);
+        panel.ShowAlertChoices([alert, alert with { Id = "mouse", Name = "Mouse" }], true);
+        Click((Button)Control<StackPanel>("AlertChoices").Children[0]);
         Click(Control<Button>("SnoozeAlert"));
         Require(snoozed == "keyboard" && Control<Border>("AlertCard").Visibility == Visibility.Collapsed,
             "The reminder action targets the device in the notification.");

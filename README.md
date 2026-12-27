@@ -20,11 +20,13 @@ Prime Watcher saves the last battery reading and its timestamp for recognized de
 
 Select a device card to open its history. Use the refresh button at the top to request new readings. The **⋯** menu lets you pin, configure or hide a device. Hidden and offline cards appear in collapsible groups. Hiding a card leaves monitoring, alerts and the taskbar strip unchanged.
 
+Use **Unpin** in the tray menu even when the pinned device is unavailable. For anonymous XInput controllers, pinning and hiding a slot on the strip last only until disconnection or app exit. When multiple controllers cannot be matched to named devices, the app shows the reported XInput slot levels separately.
+
 ## Notifications
 
 **Settings → Notifications** has a master switch for all notifications, including update notices. Alerts are enabled by default and kept quiet while a foreground app is full-screen. After leaving full-screen mode, battery alerts are rechecked against current readings. Turning off notifications does not disable background updates.
 
-Use **⋯ → Configure** to mute an individual device, select the usual low threshold or warnings at 20%, 10% and 5%, enable a one-hour runtime warning, or choose a charging target of 80%, 90% or 100%. The default is the low threshold and a full-charge alert. Click a Windows low-battery notification to open the reminder controls. Snoozing lasts an hour in the running app. Muting a device persists across restarts. XInput slots lack stable identities and use the global settings.
+Use **⋯ → Configure** to mute an individual device, select the usual low threshold or warnings at 20%, 10% and 5%, enable a one-hour runtime warning, or choose a charging target of 80%, 90% or 100%. The default is the low threshold and a full-charge alert. Click a Windows battery notification and select the device to open its reminder controls. Low-battery and runtime warnings can be snoozed for one hour in the running app. Muting a device persists across restarts. XInput slots lack stable identities and use the global settings.
 
 ## History
 
@@ -33,6 +35,8 @@ Use **⋯ → Configure** to mute an individual device, select the usual low thr
 Statistics cover the selected period. Discharge rate and projected full-battery runtime require at least 30 observed minutes and two drops totalling three percentage points. Gaps, charging and coarse levels are excluded. Observed time since charging, full-charge timestamps and charging sessions depend on reported measurements. Only sessions with both boundaries observed without gaps count towards mean charge duration.
 
 Prime Watcher checks sudden percentage changes and increases without a charging signal against subsequent readings from the same source. During confirmation, the panel and timeline retain the previous reading and its timestamp. A repeated cached Bluetooth reading counts only once.
+
+Readings older than ten minutes appear as saved values. A disputed reading cannot trigger a new battery alert. On multi-battery devices, each part keeps its own last reading and timestamp. The indicator uses the same battery for the percentage, colour and charging symbol.
 
 **Devices** and **History** estimate remaining runtime from the last seven days of discharge for each battery. For mice, the app uses the median time per percentage point across complete discharge steps. At least three consistent intervals totalling an hour are required. Brief interruptions of up to two minutes are tolerated. Longer pauses at an unchanged level preserve earlier observed time while excluding the interruption. Changes during long gaps cannot establish a discharge rate. Other devices require 30 minutes of recorded discharge and two drops totalling at least three percentage points. The estimate assumes similar future use and excludes charging, stale readings and coarse levels or ranges.
 
@@ -43,6 +47,8 @@ Select **Configure** on a device to set its display name and low-battery thresho
 Download `PrimeWatcher-Setup.exe` from the [latest GitHub release](https://github.com/Lisichkinoff/Prime-Watcher/releases/latest). The x64 installer supports Windows 11 and Windows 10 LTSC 2021. It includes .NET and installs for the current user. Launching at sign-in can be disabled in settings. On first launch, Prime Watcher shows how to move its icon from the tray overflow menu to the area next to the clock.
 
 After installation, Prime Watcher checks for stable releases at startup and once a day. It downloads updates in the background and retries after an hour if a check or download fails. **Settings → Updates** shows the installed version, download progress, and a short summary of changes when the update includes release notes. Downloaded updates apply the next time Prime Watcher starts. Select **Restart now** to apply one immediately. Device preferences and the last battery readings are stored in `%LOCALAPPDATA%\PrimeWatcherSettings`.
+
+If a history file cannot be read at startup, Prime Watcher stores new measurements in a separate `.pending` file when possible and merges them after access returns. A `.bak` file holds the previous version after replacement. The app preserves malformed JSON in a separate `.corrupt` file and tries to load the backup. While settings are unreadable, changes to preferences and sign-in startup are suspended.
 
 ## Device support
 
@@ -65,7 +71,9 @@ Version 1.0.13 adds these receiver profiles. Results depend on the receiver firm
 | [Logitech LIGHTSPEED](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py) | HID++ Unified Battery or Battery Status on `046D` receivers `C539`, `C53A`, `C53D`, `C53F`, `C541`, `C545` and `C54D`. |
 | [SONiX keyboard receivers](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#sonix-keyboard-dongles) | Percentage only on CIDOO QK61 and QK104 Pro, EPOMAKER P75, Royal Kludge R75, NuPhy Air75 V2 and Halo75 V2. The tested QK75 `36B0:30CC` rejected this query and is excluded. |
 
-The Logitech G705 with a [LIGHTSPEED receiver](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py) (`046D:C547`) uses the long HID++ interface (`FF00/0002`). Prime Watcher uses Unified Battery or, if unavailable, Battery Status. It ignores empty status replies and Windows battery properties on the receiver. When the mouse sleeps, the panel shows its last known reading and timestamp if available. Wake the mouse and select **Diagnostics → Refresh** to retry.
+For mice on supported Logitech USB receivers, Prime Watcher checks the [HID++ battery capabilities](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c) before showing a percentage. Devices that provide only broad battery levels show those levels. The app ignores Windows battery properties on the receiver and checks low percentages twice. An abrupt drop into the low range needs three active scans over at least 25 seconds. A gradual discharge to 10% does not incur this delay.
+
+The Logitech G705 with a [LIGHTSPEED receiver](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py) (`046D:C547`) uses the long HID++ interface (`FF00/0002`). When the mouse sleeps, the panel shows its last known reading and timestamp if available. Wake the mouse and select **Diagnostics → Refresh** to retry.
 
 For wireless mice, Prime Watcher compares pointer positions at successive battery checks. If the pointer stays in place, an unexpected drop of more than five percentage points without a charging signal leaves the last confirmed reading on screen and a gap in history. A fresh measurement after movement can confirm the drop. The pointer position is kept only in memory and is shared across pointing devices.
 
@@ -82,15 +90,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.0.16
+./scripts/package.ps1 -Version 1.0.17
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.0.16/`. Put up to three short bullets in `release-notes/1.0.16.md` for the in-app update summary. Add `release-notes/1.0.16.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.16` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.0.17/`. Put up to three short bullets in `release-notes/1.0.17.md` for the in-app update summary. Add `release-notes/1.0.17.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.17` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.0.16\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.0.17\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

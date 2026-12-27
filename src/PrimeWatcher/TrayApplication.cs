@@ -24,13 +24,16 @@ internal sealed class TrayApplication : IDisposable
     private readonly TaskbarIndicators taskbar;
     private readonly DeviceMonitor monitor = new();
     private readonly BatteryAlerts alerts = new();
-    private BatteryAlert? activeAlert;
+    private readonly Dictionary<string, BatteryAlert> recentAlerts = new(StringComparer.OrdinalIgnoreCase);
+    private bool updateAnnounced;
+    private readonly Forms.ToolStripMenuItem unpin;
     private readonly UpdateManager updates = new(new GithubSource(RepositoryUrl, null, false));
     private readonly DispatcherTimer updateTimer = new();
     private readonly Forms.NotifyIcon tray = new();
     private readonly Forms.ContextMenuStrip menu = new();
     private readonly Forms.ToolStripMenuItem restart;
-    private AppSettings settings = AppSettings.Load();
+    private AppSettings settings = new(AutoStart: false, TrayGuideSeen: true) { NotificationsEnabled = false };
+    private bool settingsLoaded, damagedSettings, storageError;
     private Icon? icon;
     private string? iconKey;
     private IReadOnlyList<DeviceState> devices;
@@ -57,6 +60,9 @@ internal sealed class TrayApplication : IDisposable
             menu.Renderer = new Forms.ToolStripProfessionalRenderer(new TrayMenuColors());
         }
         menu.Items.Add("Открыть Prime Watcher", null, (_, _) => OpenPanel());
+        unpin = new Forms.ToolStripMenuItem("Снять закрепление", null, (_, _) =>
+            ChangeSettings(settings with { PinnedDevice = null }));
+        menu.Items.Add(unpin);
         menu.Items.Add("Настройки", null, (_, _) => OpenPanel(PanelView.Settings));
         menu.Items.Add("Проверить обновления", null, (_, _) =>
         {
@@ -74,14 +80,15 @@ internal sealed class TrayApplication : IDisposable
         tray.ContextMenuStrip = menu;
         tray.BalloonTipClicked += (_, _) =>
         {
-            if (activeAlert is { } alert)
+            // NotifyIcon doesn't identify which balloon Windows activated.
+            if (recentAlerts.Count == 0 && updateAnnounced)
             {
-                OpenPanel();
-                panel.ShowAlert(alert);
+                OpenPanel(PanelView.Settings);
+                panel.ScrollToUpdates();
                 return;
             }
-            OpenPanel(PanelView.Settings);
-            panel.ScrollToUpdates();
+            OpenPanel();
+            panel.ShowAlertChoices(recentAlerts.Values, updateAnnounced);
         };
         tray.MouseClick += (_, args) =>
         {
@@ -93,6 +100,11 @@ internal sealed class TrayApplication : IDisposable
                 OpenPanel();
         };
 
+        panel.OpenUpdatesRequested += () =>
+        {
+            OpenPanel(PanelView.Settings);
+            panel.ScrollToUpdates();
+        };
         panel.PinRequested += id => ChangeSettings(settings with
         {
             PinnedDevice = string.Equals(id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase) ? null : id
@@ -125,7 +137,7 @@ internal sealed class TrayApplication : IDisposable
         panel.GuideDismissed += () => ChangeSettings(settings with { TrayGuideSeen = true });
         panel.UpdateCheckRequested += CheckUpdates;
         panel.RestartRequested += ApplyUpdate;
-        panel.DiagnosticsRefreshRequested += monitor.RequestRefresh;
+        panel.DiagnosticsRefreshRequested += monitor.RequestManualRefresh;
         panel.SnoozeRequested += id => alerts.Snooze(id, DateTimeOffset.UtcNow);
         monitor.Changed += (snapshot, usb, recorded) => application.Dispatcher.BeginInvoke(() =>
         {
@@ -135,6 +147,18 @@ internal sealed class TrayApplication : IDisposable
             usbInterfaces = usb;
             timeline = recorded;
             scanned = true;
+            if (!settingsLoaded)
+                LoadSettings();
+            settings = settings.ForConnections(devices);
+            foreach (string id in recentAlerts.Keys.Where(id => !DeviceSample.IsStableId(id)
+                && !devices.Any(d => d.Device.Id == id)).ToArray())
+                recentAlerts.Remove(id);
+            if (storageError != monitor.StorageError)
+            {
+                storageError = monitor.StorageError;
+                panel.ShowNotice(storageError ? "Не удалось записать данные. Новые замеры пока хранятся в памяти."
+                    : "Сохранение замеров восстановлено.");
+            }
             Render();
             try
             {
@@ -142,7 +166,7 @@ internal sealed class TrayApplication : IDisposable
                     settings.NotificationsEnabled && settings.QuietFullscreen && Forms.Screen.AllScreens.Any(TaskbarLayout.IsFullscreen));
                 if (alert is not null)
                 {
-                    activeAlert = alert;
+                    recentAlerts[alert.Id] = alert;
                     string title = alert.Name.Length > 60 ? alert.Name[..59] + "…" : alert.Name;
                     tray.ShowBalloonTip(7000, title, alert.Message + (alert.CanSnooze
                         ? "\nНажмите, чтобы отложить напоминание." : ""), Forms.ToolTipIcon.Info);
@@ -153,18 +177,47 @@ internal sealed class TrayApplication : IDisposable
         updateTimer.Tick += (_, _) => CheckUpdates();
     }
 
+    private void LoadSettings()
+    {
+        var loaded = AppSettings.TryLoad(out damagedSettings);
+        if (loaded is null)
+        {
+            if (!scanned)
+                panel.ShowNotice("Настройки недоступны. Повторим чтение при следующем опросе. Автозапуск не изменён.");
+            return;
+        }
+        settings = loaded;
+        settingsLoaded = true;
+        monitor.SetDualSenseCompatibility(settings.DualSenseCompatibilityMode);
+        if (damagedSettings)
+            panel.ShowNotice("Файл настроек повреждён. Исходник сохранён отдельно. Проверьте настройки автозапуска.");
+        else
+        {
+            if (scanned)
+                panel.ShowNotice("Настройки восстановлены.");
+            if (updates.IsInstalled)
+            {
+                try { AppSettings.RegisterAutoStart(settings.AutoStart); }
+                catch (Exception ex)
+                {
+                    AppLog.Write("Автозапуск", ex);
+                    panel.ShowAutoStartError();
+                }
+            }
+        }
+        panel.SetOptions(settings);
+    }
+
     public void Start()
     {
-        monitor.SetDualSenseCompatibility(settings.DualSenseCompatibilityMode);
-        panel.SetOptions(settings);
         string version = updates.CurrentVersion?.ToString()
             ?? typeof(TrayApplication).Assembly.GetName().Version?.ToString(3) ?? "—";
         panel.SetUpdateVersion(version, updates.IsInstalled);
+        panel.SetOptions(settings);
+        LoadSettings();
         if (updates.IsInstalled)
         {
             panel.ShowUpdate("Новые релизы скачиваются автоматически.");
-            try { AppSettings.RegisterAutoStart(settings.AutoStart); }
-            catch (Exception ex) { Trace.WriteLine(ex); }
         }
         else
         {
@@ -210,15 +263,28 @@ internal sealed class TrayApplication : IDisposable
 
     private void ChangeSettings(AppSettings next)
     {
+        if (!settingsLoaded)
+        {
+            panel.SetOptions(settings);
+            panel.ShowNotice("Изменения недоступны до восстановления чтения настроек.");
+            Render();
+            return;
+        }
         var previous = settings;
         try
         {
             if (updates.IsInstalled && next.AutoStart != previous.AutoStart)
                 AppSettings.RegisterAutoStart(next.AutoStart);
-            next.Save();
+            next.Save(backup: !damagedSettings);
+            damagedSettings = false;
+            if (next.AutoStart != previous.AutoStart)
+                panel.ClearAutoStartError();
             settings = next;
             if (!settings.NotificationsEnabled)
+            {
                 alerts.Reset();
+                recentAlerts.Clear();
+            }
             if (settings.DualSenseCompatibilityMode != previous.DualSenseCompatibilityMode)
                 monitor.SetDualSenseCompatibility(settings.DualSenseCompatibilityMode);
         }
@@ -238,6 +304,7 @@ internal sealed class TrayApplication : IDisposable
 
     private void Render()
     {
+        unpin.Enabled = settings.PinnedDevice is not null;
         panel.Render(devices, usbInterfaces, settings, scanned, timeline);
         taskbar.Render(devices, settings);
         try { RenderTrayIcon(); }
@@ -342,7 +409,7 @@ internal sealed class TrayApplication : IDisposable
             if (settings.NotificationsEnabled && settings.UpdateNotifications
                 && !(settings.QuietFullscreen && Forms.Screen.AllScreens.Any(TaskbarLayout.IsFullscreen)))
             {
-                activeAlert = null;
+                updateAnnounced = true;
                 tray.ShowBalloonTip(5000, $"Prime Watcher {version}", balloon, Forms.ToolTipIcon.Info);
             }
         }
@@ -399,7 +466,10 @@ internal sealed class TrayApplication : IDisposable
         if (message == 0x0219) // WM_DEVICECHANGE
             monitor.RequestRefresh();
         else if (message == 0x007E) // WM_DISPLAYCHANGE
+        {
+            taskbar.ResetDockRetry();
             application.Dispatcher.BeginInvoke(panel.RefreshMonitorOptions);
+        }
         return IntPtr.Zero;
     }
 
