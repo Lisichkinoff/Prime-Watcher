@@ -10,6 +10,7 @@ namespace PrimeWatcher;
 
 internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = false, string? PinnedDevice = null)
 {
+    public PanelTheme Theme { get; init; } = PanelTheme.Dark;
     public bool ShowTaskbarIndicators { get; init; } = true;
     public bool TaskbarShowOverFullscreen { get; init; } = true;
     public bool TaskbarOnlyWithCharge { get; init; }
@@ -140,6 +141,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
                 };
         return this with
         {
+            Theme = Enum.IsDefined(Theme) ? Theme : PanelTheme.Dark,
             TaskbarHiddenKinds = TaskbarHiddenKinds ?? [],
             PinnedDevice = PinnedDevice is { } pin && DeviceSample.IsStableId(pin) ? pin : null,
             TaskbarHiddenDevices = (TaskbarHiddenDevices ?? []).Where(id => !string.IsNullOrWhiteSpace(id)

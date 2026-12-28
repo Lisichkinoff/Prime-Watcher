@@ -55,7 +55,12 @@ internal static partial class Program
             ("Manual order controls indicator layout and capacity", IndicatorOrder),
             ("Taskbar glyph and percentage share a visual centre at common DPI settings", IndicatorAlignment),
             ("History and reorder controls work in the tray panel", Panel),
-            ("Refresh actions and missing readings work in the tray panel", RefreshPanel)
+            ("Refresh actions and missing readings work in the tray panel", RefreshPanel),
+            ("Legacy settings retain appearance, monitor and order across theme changes", ThemeSettings),
+            ("Cards preserve order, readable charge states and per-part freshness", DeviceCards),
+            ("Panel themes, strip presets and visibility controls work independently", PanelSettings),
+            ("History follows the selected battery and preserves the viewport", BatteryNavigation),
+            ("Panel sizing and scroll access adapt to display scale", PanelScale)
         };
         int failures = 0;
         foreach (var (name, check) in checks)
@@ -811,6 +816,8 @@ internal static partial class Program
         master.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
         Require(!settings.NotificationsEnabled && !Control<CheckBox>("QuietFullscreen").IsEnabled,
             "Master switch disables notification settings.");
+        Click(panel.StripTab);
+        root.UpdateLayout();
         CheckPicker(Control<ComboBox>("TaskbarMonitor"));
         CheckPicker(Control<ComboBox>("HighColor"));
         Control<Slider>("IconSize").Value = 22;
@@ -829,6 +836,8 @@ internal static partial class Program
             "The themed slider still has an interactive track.");
         slider.Value = 23;
         Require(settings.TaskbarLowCharge == 23, "A change to the threshold reaches settings.");
+        Click(panel.OrderTab);
+        root.UpdateLayout();
         var options = Control<ItemsControl>("DeviceOptions");
         options.Measure(new Size(370, 450));
         options.Arrange(new Rect(0, 0, 370, options.DesiredSize.Height));
@@ -855,7 +864,7 @@ internal static partial class Program
         Click(Control<Button>("MuteAlert"));
         Require(settings.PerDevice["keyboard"].Alerts is { Enabled: false }, "Mute persists for the alerted device.");
         root.UpdateLayout();
-        Click(Descendants(cards).OfType<Button>().First(b => Equals(b.Tag, "keyboard") && Equals(b.Content, "Скрыть")));
+        Click(Descendants(cards).OfType<Button>().First(b => Equals(b.Tag, "keyboard") && Equals(b.Content, "Скрыть из списка")));
         Require(Control<ItemsControl>("HiddenDevices").Items.Count == 1 && cards.Items.Count == 2
             && settings.PerDevice["keyboard"].Alerts is { Enabled: false }, "Hiding a card preserves its settings.");
         panel.Hide();

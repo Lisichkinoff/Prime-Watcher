@@ -4,7 +4,7 @@
         x:ClassModifier="internal"
         Title="Prime Watcher" Width="432" SizeToContent="Height" MaxHeight="600"
         WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False" Topmost="True"
-        AllowsTransparency="True" Background="Transparent" Foreground="#F2EFFA"
+        AllowsTransparency="True" Background="Transparent" Foreground="{DynamicResource Ink}"
         FontFamily="Segoe UI" FontSize="14" Icon="PrimeWatcher.ico"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
     <Window.Resources>
@@ -22,7 +22,18 @@
                 <Setter.Value>
                     <DataTemplate>
                         <StackPanel Orientation="Horizontal">
-                            <Ellipse Width="11" Height="11" Fill="{Binding Dark}" Margin="0,0,7,0" />
+                            <Ellipse Width="11" Height="11" Margin="0,0,7,0">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="{Binding Dark}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ComboBox}}" Value="True">
+                                                <Setter Property="Fill" Value="{Binding Light}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
                             <TextBlock Text="{Binding Name}" />
                         </StackPanel>
                     </DataTemplate>
@@ -30,234 +41,36 @@
             </Setter>
             <EventSetter Event="SelectionChanged" Handler="IndicatorColorChanged" />
         </Style>
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="CornerRadius" Value="13" />
-            <Setter Property="Padding" Value="12" />
-            <Setter Property="Background" Value="{StaticResource PanelFill}" />
-            <Setter Property="BorderBrush" Value="{StaticResource PanelLine}" />
-            <Setter Property="BorderThickness" Value="1" />
-        </Style>
-        <Style x:Key="SectionHeading" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Margin" Value="0,0,0,8" />
-        </Style>
-        <Style TargetType="Button">
-            <Setter Property="Foreground" Value="{StaticResource Ink}" />
-            <Setter Property="Background" Value="#323442" />
-            <Setter Property="BorderBrush" Value="#53556A" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Surface" CornerRadius="10" Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                                Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              RecognizesAccessKey="True" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="{StaticResource Highlight}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#393348" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource Accent}" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="IndicatorOrderButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Padding" Value="8,4" />
-            <Style.Triggers>
-                <Trigger Property="IsEnabled" Value="False">
-                    <Setter Property="Opacity" Value="0.4" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-        <Style x:Key="TabButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource Muted}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="MinHeight" Value="36" />
-            <Style.Triggers>
-                <Trigger Property="Tag" Value="Selected">
-                    <Setter Property="Background" Value="{StaticResource Selected}" />
-                    <Setter Property="BorderBrush" Value="#615178" />
-                    <Setter Property="Foreground" Value="#EEE6FF" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-        <Style TargetType="CheckBox">
-            <Setter Property="Foreground" Value="#F2EFFA" />
-            <Setter Property="FontSize" Value="13" />
-            <Setter Property="MinHeight" Value="30" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="CheckBox">
-                        <DockPanel Background="Transparent">
-                            <Border x:Name="Box" DockPanel.Dock="Left" Width="17" Height="17" Margin="0,0,9,0"
-                                    CornerRadius="4" BorderThickness="1" BorderBrush="#827E94"
-                                    Background="#252632" VerticalAlignment="Center">
-                                <Path x:Name="Check" Data="M 1,5 L 4,8 L 10,2" Stroke="#261B37" StrokeThickness="1.8"
-                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="Uniform"
-                                      Width="10" Height="8" Visibility="Collapsed" />
-                            </Border>
-                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" />
-                        </DockPanel>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Box" Property="Background" Value="{StaticResource Accent}" />
-                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Accent}" />
-                                <Setter TargetName="Check" Property="Visibility" Value="Visible" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="Box" Property="BorderThickness" Value="2" />
-                                <Setter TargetName="Box" Property="BorderBrush" Value="White" />
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.55" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="ScrollPage" TargetType="RepeatButton">
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RepeatButton">
-                        <Border Background="Transparent" />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style TargetType="ScrollBar">
-            <Setter Property="Width" Value="9" />
-            <Setter Property="Margin" Value="4,0,0,0" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ScrollBar">
-                        <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="{TemplateBinding Orientation}">
-                            <Track.DecreaseRepeatButton>
-                                <RepeatButton x:Name="Before" Style="{StaticResource ScrollPage}" Command="{x:Static ScrollBar.PageUpCommand}" />
-                            </Track.DecreaseRepeatButton>
-                            <Track.Thumb>
-                                <Thumb x:Name="Grip" Margin="2,0">
-                                    <Thumb.Template>
-                                        <ControlTemplate TargetType="Thumb">
-                                            <Border Background="#79748F" CornerRadius="3" />
-                                        </ControlTemplate>
-                                    </Thumb.Template>
-                                </Thumb>
-                            </Track.Thumb>
-                            <Track.IncreaseRepeatButton>
-                                <RepeatButton x:Name="After" Style="{StaticResource ScrollPage}" Command="{x:Static ScrollBar.PageDownCommand}" />
-                            </Track.IncreaseRepeatButton>
-                        </Track>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="Orientation" Value="Horizontal">
-                                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
-                                <Setter TargetName="Before" Property="Command" Value="{x:Static ScrollBar.PageLeftCommand}" />
-                                <Setter TargetName="After" Property="Command" Value="{x:Static ScrollBar.PageRightCommand}" />
-                                <Setter TargetName="Grip" Property="Margin" Value="0,2" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-            <Style.Triggers>
-                <Trigger Property="Orientation" Value="Horizontal">
-                    <Setter Property="Width" Value="Auto" />
-                    <Setter Property="Height" Value="9" />
-                    <Setter Property="Margin" Value="0,4,0,0" />
-                </Trigger>
-            </Style.Triggers>
-        </Style>
-        <Style TargetType="Slider">
-            <Setter Property="Height" Value="24" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Slider">
-                        <Grid Background="Transparent">
-                            <Border Height="5" CornerRadius="2" Margin="6,0" Background="{StaticResource Outline}" />
-                            <Track x:Name="PART_Track">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False">
-                                        <RepeatButton.Template>
-                                            <ControlTemplate TargetType="RepeatButton">
-                                                <Grid Background="Transparent">
-                                                    <Border Height="5" Margin="6,0,-8,0" Background="{StaticResource Accent}" CornerRadius="2" />
-                                                </Grid>
-                                            </ControlTemplate>
-                                        </RepeatButton.Template>
-                                    </RepeatButton>
-                                </Track.DecreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb Width="18" Height="18" BorderBrush="{StaticResource Field}">
-                                        <Thumb.Template>
-                                            <ControlTemplate TargetType="Thumb">
-                                                <Ellipse Fill="{StaticResource Accent}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="2" />
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
-                                </Track.Thumb>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Style="{StaticResource ScrollPage}" Command="{x:Static Slider.IncreaseLarge}" />
-                                </Track.IncreaseRepeatButton>
-                            </Track>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Opacity" Value="0.5" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style TargetType="ProgressBar">
-            <Setter Property="Foreground" Value="{StaticResource Accent}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ProgressBar">
-                        <Grid x:Name="PART_Track">
-                            <Border Background="{StaticResource Outline}" CornerRadius="2" />
-                            <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left" CornerRadius="2" />
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
         <DataTemplate x:Key="DeviceCard">
-            <Border Style="{StaticResource Card}" Margin="0,0,0,7" Padding="10">
+            <Border Margin="{StaticResource CardGap}" Padding="9">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPinned}" Value="True">
+                                <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
                 <StackPanel>
                     <DockPanel>
                         <ToggleButton x:Name="More" DockPanel.Dock="Right" Width="30" Height="30" Margin="8,0,0,0"
                                       VerticalAlignment="Top" ToolTip="Действия с устройством" AutomationProperties.Name="{Binding MenuLabel}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
-                                    <Border x:Name="MenuSurface" Background="#363747" CornerRadius="8">
+                                    <Border x:Name="MenuSurface" Background="{DynamicResource ButtonFill}" CornerRadius="8" BorderThickness="1">
                                         <TextBlock Text="⋯" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                   Foreground="{StaticResource Ink}" />
+                                                   Foreground="{DynamicResource Ink}" />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="MenuSurface" Property="Background" Value="{StaticResource Highlight}" />
+                                            <Setter TargetName="MenuSurface" Property="Background" Value="{DynamicResource Highlight}" />
                                         </Trigger>
                                         <Trigger Property="IsChecked" Value="True">
-                                            <Setter TargetName="MenuSurface" Property="Background" Value="{StaticResource Selected}" />
+                                            <Setter TargetName="MenuSurface" Property="Background" Value="{DynamicResource Selected}" />
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="MenuSurface" Property="BorderBrush" Value="{DynamicResource Accent}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
@@ -267,40 +80,58 @@
                                 AutomationProperties.Name="{Binding HistoryLabel}">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
-                                    <Border x:Name="Body" Background="Transparent" CornerRadius="7" Padding="2">
+                                    <Border x:Name="Body" Background="Transparent" CornerRadius="7" Padding="2" BorderThickness="1">
                                         <ContentPresenter />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Body" Property="Background" Value="{StaticResource Highlight}" />
+                                            <Setter TargetName="Body" Property="BorderBrush" Value="{DynamicResource Accent}" />
                                         </Trigger>
                                         <Trigger Property="IsKeyboardFocused" Value="True">
-                                            <Setter TargetName="Body" Property="Background" Value="{StaticResource Highlight}" />
+                                            <Setter TargetName="Body" Property="Background" Value="{DynamicResource Highlight}" />
+                                            <Setter TargetName="Body" Property="BorderBrush" Value="{DynamicResource Accent}" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
                                 </ControlTemplate>
                             </Button.Template>
                             <DockPanel>
-                                <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="10" Background="#3B3351"
+                                <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="10" Background="{DynamicResource IconFill}"
                                         Margin="0,0,10,0" VerticalAlignment="Top">
                                     <Path Data="{Binding Glyph}" Width="18" Height="18" Stretch="Uniform"
-                                          Stroke="{StaticResource Accent}" StrokeThickness="1.5" StrokeLineJoin="Round" />
+                                          Stroke="{DynamicResource Accent}" StrokeThickness="1.5" StrokeLineJoin="Round" />
                                 </Border>
                                 <StackPanel>
                                     <DockPanel>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ShortCharge}" FontWeight="SemiBold"
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ShortCharge}" FontWeight="SemiBold" FontSize="16"
                                                    Foreground="{Binding ChargeBrush}" Margin="6,0,0,0" />
-                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding Name}" VerticalAlignment="Center" />
                                     </DockPanel>
-                                    <ProgressBar Height="5" Margin="0,7,0,4" Value="{Binding Percent, Mode=OneWay}"
+                                    <ProgressBar Height="4" Margin="0,6,0,4" Value="{Binding Percent, Mode=OneWay}"
                                                  Foreground="{Binding ChargeBrush}" Maximum="100"
                                                  Visibility="{Binding HasBar, Converter={StaticResource VisibleWhenTrue}}" />
-                                    <TextBlock Text="{Binding ExtraCharge}" TextWrapping="Wrap" Foreground="{Binding ChargeBrush}"
-                                               Visibility="{Binding HasExtra, Converter={StaticResource VisibleWhenTrue}}" />
-                                    <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}" FontSize="12"
+                                    <ItemsControl ItemsSource="{Binding Parts}" Margin="0,5,0,3"
+                                                  Visibility="{Binding HasParts, Converter={StaticResource VisibleWhenTrue}}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource Field}" CornerRadius="7" Margin="0,0,4,3" Padding="7,4">
+                                                    <StackPanel>
+                                                        <TextBlock FontSize="12"><Run Text="{Binding Label, Mode=OneWay}"/><Run Text=" "/><Run
+                                                            Text="{Binding Value, Mode=OneWay}" Foreground="{Binding Brush}" FontWeight="SemiBold"/></TextBlock>
+                                                        <TextBlock Text="{Binding Status}" FontSize="11" Foreground="{DynamicResource Muted}"
+                                                                   Visibility="{Binding HasStatus, Converter={StaticResource VisibleWhenTrue}}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource Muted}" FontSize="12"
                                                Margin="0,2,0,0" TextWrapping="Wrap" />
                                     <TextBlock Text="{Binding Forecast}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
-                                               Foreground="{StaticResource Muted}" Visibility="{Binding HasForecast, Converter={StaticResource VisibleWhenTrue}}" />
+                                               Foreground="{DynamicResource Muted}" Visibility="{Binding HasForecast, Converter={StaticResource VisibleWhenTrue}}" />
                                 </StackPanel>
                             </DockPanel>
                         </Button>
@@ -316,15 +147,16 @@
                                 ToolTip="{Binding PinDescription}" Margin="0,0,5,0" />
                         <Button FontSize="12" Content="Настроить" Tag="{Binding Id}" Click="EditDevice" Margin="0,0,5,0"
                                 Visibility="{Binding CanConfigure, Converter={StaticResource VisibleWhenTrue}}" />
-                        <Button FontSize="12" Content="{Binding HideLabel}" Tag="{Binding Id}" Click="ToggleDeviceHidden"
+                        <Button FontSize="12" Content="{Binding HideLabel}" Tag="{Binding Id}" Click="ToggleDeviceHidden" Margin="0,0,5,4"
                                 Visibility="{Binding CanConfigure, Converter={StaticResource VisibleWhenTrue}}" />
+                        <Button FontSize="12" Content="{Binding StripLabel}" Tag="{Binding Id}" Click="ToggleStrip" Margin="0,0,0,4" />
                     </WrapPanel>
                 </StackPanel>
             </Border>
         </DataTemplate>
       </ResourceDictionary>
     </Window.Resources>
-    <Border Padding="16" Background="#1E1F29" BorderBrush="#454658" BorderThickness="1" CornerRadius="20">
+    <Border Padding="16" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource PanelLine}" BorderThickness="1" CornerRadius="20">
         <DockPanel LastChildFill="True">
             <Grid DockPanel.Dock="Top" Margin="0,0,0,13">
                 <Grid.ColumnDefinitions>
@@ -336,19 +168,24 @@
                     <TextBlock Text="Prime Watcher" FontWeight="SemiBold" FontSize="20" VerticalAlignment="Center" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button x:Name="RefreshButton" Width="32" Height="32" Padding="0" Margin="0,0,5,0" Click="RefreshDiagnostics"
+                <Button x:Name="RefreshButton" Height="32" Padding="9,0" Margin="0,0,5,0" Click="RefreshDiagnostics"
                         Background="Transparent" ToolTip="Обновить показания" AutomationProperties.Name="Обновить показания"
-                        FontFamily="Segoe MDL2 Assets" Content="&#xE72C;" />
+                        Foreground="{DynamicResource Accent}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE72C;" VerticalAlignment="Center" />
+                        <TextBlock Text="Обновить" FontSize="13" Margin="6,0,0,0" />
+                    </StackPanel>
+                </Button>
                 <Button Width="32" Height="32" Padding="0"
                         Background="Transparent" ToolTip="Закрыть панель"
                         AutomationProperties.Name="Закрыть панель" Click="ClosePanel">
                     <Path Data="M 1,1 L 9,9 M 9,1 L 1,9" Width="10" Height="10" Stretch="Uniform"
-                          Stroke="#F2EFFA" StrokeThickness="1.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Stroke="{DynamicResource Ink}" StrokeThickness="1.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Button>
                 </StackPanel>
             </Grid>
-            <Border DockPanel.Dock="Top" Background="#252632" CornerRadius="13" Padding="3" Margin="0,0,0,12">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource Field}" CornerRadius="13" Padding="3" Margin="0,0,0,12">
                 <UniformGrid Columns="4">
                     <Button x:Name="DevicesTab" Style="{StaticResource TabButton}" Content="Устройства"
                             Tag="Selected" Padding="4,6" Click="ShowDevices" />
@@ -361,17 +198,8 @@
                 </UniformGrid>
             </Border>
             <TextBlock x:Name="RefreshStatus" DockPanel.Dock="Top" Visibility="Collapsed" TextWrapping="Wrap"
-                       Margin="0,0,0,8" FontSize="12" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite" />
-            <Border x:Name="Guide" DockPanel.Dock="Top" Style="{StaticResource Card}"
-                    Margin="0,0,0,10" Visibility="Collapsed">
-                <StackPanel>
-                    <TextBlock Text="Как оставить значок рядом с часами" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBlock Margin="0,5,0,8" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
-                               Text="Откройте меню скрытых значков стрелкой рядом с часами и перетащите Prime Watcher на панель задач." />
-                    <Button Content="Понятно" HorizontalAlignment="Left" Click="DismissGuide" />
-                </StackPanel>
-            </Border>
-            <Border x:Name="Notice" DockPanel.Dock="Bottom" Style="{StaticResource Card}" Background="#302942"
+                       Margin="0,0,0,8" FontSize="12" Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite" />
+            <Border x:Name="Notice" DockPanel.Dock="Bottom" Style="{StaticResource Card}" Background="{DynamicResource Selected}"
                     Padding="11" Margin="0,10,0,0" Visibility="Collapsed">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="×" Click="DismissNotice" Padding="7,2" Margin="6,0,0,0"
@@ -382,6 +210,15 @@
             <Grid>
                 <ScrollViewer x:Name="DeviceView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
+                        <Border x:Name="Guide" DockPanel.Dock="Top" Style="{StaticResource Card}"
+                                Margin="0,0,0,10" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock Text="Как оставить значок рядом с часами" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Margin="0,5,0,8" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
+                                           Text="Откройте меню скрытых значков стрелкой рядом с часами и перетащите Prime Watcher на панель задач." />
+                                <Button Content="Понятно" HorizontalAlignment="Left" Click="DismissGuide" />
+                            </StackPanel>
+                        </Border>
                         <StackPanel x:Name="AlertChoices" />
                         <Border x:Name="AlertCard" Style="{StaticResource Card}" Visibility="Collapsed" Margin="0,0,0,8">
                             <StackPanel>
@@ -402,7 +239,7 @@
                                 <TextBox x:Name="DeviceThresholdInput" MaxLength="3" Width="64" HorizontalAlignment="Left"
                                          AutomationProperties.Name="Порог низкого заряда в процентах" />
                                 <TextBlock Text="Пустые поля используют имя устройства и общий порог."
-                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                           Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" />
                                 <CheckBox x:Name="DeviceAlerts" Content="Уведомления для устройства" Margin="0,6,0,0" />
                                 <StackPanel Margin="12,0,0,0" IsEnabled="{Binding IsChecked, ElementName=DeviceAlerts}">
                                     <CheckBox x:Name="DeviceLow" Content="Предупреждать о низком заряде" />
@@ -420,7 +257,7 @@
                                     </DockPanel>
                                 </StackPanel>
                                 <TextBlock x:Name="DeviceEditorError" Text="Введите число от 0 до 100."
-                                           Foreground="#FF9BAD" Visibility="Collapsed" Margin="0,4,0,0"
+                                           Foreground="{DynamicResource Error}" Visibility="Collapsed" Margin="0,4,0,0"
                                            AutomationProperties.LiveSetting="Polite" />
                                 <WrapPanel Margin="0,8,0,0">
                                     <Button x:Name="SaveDeviceOptions" Content="Сохранить" Click="SaveDevice" Margin="0,0,7,0" />
@@ -429,15 +266,15 @@
                             </StackPanel>
                         </Border>
                         <TextBlock x:Name="Empty" Text="Поиск подключённых устройств…" Margin="0,4,0,8"
-                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                                   Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
                         <ItemsControl x:Name="Devices" ItemTemplate="{StaticResource DeviceCard}" />
-                        <Expander x:Name="UnreadSection" Foreground="{StaticResource Muted}" Margin="0,3,0,6" Visibility="Collapsed">
+                        <Expander x:Name="UnreadSection" Foreground="{DynamicResource Muted}" Margin="0,3,0,6" Visibility="Collapsed">
                             <ItemsControl x:Name="UnreadDevices" Margin="0,8,0,0" ItemTemplate="{StaticResource DeviceCard}" />
                         </Expander>
-                        <Expander x:Name="OfflineSection" Foreground="{StaticResource Muted}" Margin="0,3,0,6" Visibility="Collapsed">
+                        <Expander x:Name="OfflineSection" Foreground="{DynamicResource Muted}" Margin="0,3,0,6" Visibility="Collapsed">
                             <ItemsControl x:Name="OfflineDevices" Margin="0,8,0,0" ItemTemplate="{StaticResource DeviceCard}" />
                         </Expander>
-                        <Expander x:Name="HiddenSection" Foreground="{StaticResource Muted}" Visibility="Collapsed">
+                        <Expander x:Name="HiddenSection" Foreground="{DynamicResource Muted}" Visibility="Collapsed">
                             <ItemsControl x:Name="HiddenDevices" Margin="0,8,0,0" ItemTemplate="{StaticResource DeviceCard}" />
                         </Expander>
                     </StackPanel>
@@ -445,10 +282,10 @@
                 <ScrollViewer x:Name="HistoryView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
-                        <TextBlock x:Name="HistoryEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="HistoryEmpty" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
                         <StackPanel x:Name="HistoryContent" Visibility="Collapsed">
                             <Label Content="Устройство" Target="{Binding ElementName=HistoryDevice}" Padding="0,0,0,4"
-                                   Foreground="{StaticResource Muted}" />
+                                   Foreground="{DynamicResource Muted}" />
                             <ComboBox x:Name="HistoryDevice" TextSearch.TextPath="Name"
                                       Margin="0,0,0,8" SelectionChanged="HistoryDeviceChanged">
                                 <ComboBox.ItemTemplate>
@@ -457,7 +294,9 @@
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
-                            <Border Background="#252632" CornerRadius="13" Padding="3" Margin="0,0,0,10">
+                            <ComboBox x:Name="HistoryBattery" Visibility="Collapsed" DisplayMemberPath="Title"
+                                      AutomationProperties.Name="Батарея" Margin="0,0,0,8" SelectionChanged="HistoryBatteryChanged" />
+                            <Border Background="{DynamicResource Field}" CornerRadius="13" Padding="3" Margin="0,0,0,10">
                                 <UniformGrid Columns="4">
                                     <Button x:Name="HistoryDay" Style="{StaticResource TabButton}" Tag="Selected"
                                             Content="24 часа" Click="HistoryDayClicked" />
@@ -469,24 +308,21 @@
                                             Content="90 дней" Click="HistoryQuarterClicked" />
                                 </UniformGrid>
                             </Border>
-                            <StackPanel x:Name="HistoryForecast" Visibility="Collapsed" Margin="0,0,0,10">
-                                <TextBlock x:Name="HistoryRemaining" FontWeight="SemiBold" Foreground="{StaticResource Accent}"
-                                           TextWrapping="Wrap" />
-                                <TextBlock x:Name="ForecastNote"
-                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0" />
-                            </StackPanel>
-                            <DockPanel Margin="0,0,0,8">
-                                <Button x:Name="ExportHistory" DockPanel.Dock="Right" FontSize="12" Content="Сохранить CSV"
-                                        Click="ExportHistoryClicked" VerticalAlignment="Center" Margin="8,0,0,0" />
-                                <TextBlock Text="Ctrl + колесо для масштаба. Двойной щелчок для сброса."
-                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" />
-                            </DockPanel>
+                            <WrapPanel x:Name="ChartActions" Margin="0,0,0,8">
+                                <Button Content="−" Click="ZoomOut" ToolTip="Уменьшить масштаб" AutomationProperties.Name="Уменьшить масштаб" Padding="9,4" />
+                                <Button Content="+" Click="ZoomIn" ToolTip="Увеличить масштаб" AutomationProperties.Name="Увеличить масштаб" Padding="9,4" Margin="4,0,6,0" />
+                                <Button x:Name="ResetZoom" Content="Сбросить масштаб" FontSize="12" Click="ResetZoomClicked" Padding="8,6" />
+                                <Button x:Name="GoToLatest" Content="К последнему замеру" FontSize="12" Click="LatestClicked" Padding="8,6" Margin="6,0,0,0" />
+                            </WrapPanel>
                             <TextBlock x:Name="HistoryRangeEmpty" Text="За этот период показаний нет."
-                                       Foreground="{StaticResource Muted}" Visibility="Collapsed" TextWrapping="Wrap" />
+                                       Foreground="{DynamicResource Muted}" Visibility="Collapsed" TextWrapping="Wrap" />
                             <StackPanel x:Name="HistoryCharts" />
-                            <TextBlock x:Name="HistoryChargingLegend" Text="Зелёные отметки показывают зарядку."
-                                       Foreground="{StaticResource Charging}" FontSize="12" TextWrapping="Wrap"
+                            <TextBlock x:Name="HistoryChargingLegend" Text="Точки на линии и заливка показывают зарядку."
+                                       Foreground="{DynamicResource Charging}" FontSize="12" TextWrapping="Wrap"
                                        Visibility="Collapsed" />
+                            <Button x:Name="ExportHistory" FontSize="12" Content="Сохранить CSV"
+                                    ToolTip="Все батареи устройства за выбранный период"
+                                    Click="ExportHistoryClicked" HorizontalAlignment="Left" Margin="0,4,0,0" />
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -498,13 +334,13 @@
                             <Button x:Name="SaveDiagnostics" Content="Сохранить диагностику"
                                     Click="SaveDiagnosticsClicked" IsEnabled="False" />
                         </WrapPanel>
-                        <TextBlock Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,8"
+                        <TextBlock Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,8"
                                    Text="В отчёте сохраняются модели из каталога, коды устройств и статистика сеанса. Личные имена, адреса и пути скрыты." />
-                        <TextBlock x:Name="DiagnosticsEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="DiagnosticsEmpty" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
                         <Expander x:Name="UsbDiagnostics" Visibility="Collapsed" Margin="0,0,0,8"
                                   AutomationProperties.Name="Интерфейсы USB HID">
                             <Expander.Header>
-                                <TextBlock Text="Интерфейсы USB HID" Foreground="#F2EFFA" />
+                                <TextBlock Text="Интерфейсы USB HID" Foreground="{DynamicResource Ink}" />
                             </Expander.Header>
                             <ItemsControl x:Name="UsbDiagnosticInterfaces" Margin="0,5,0,0">
                                 <ItemsControl.ItemTemplate>
@@ -513,11 +349,11 @@
                                             <StackPanel>
                                                 <TextBlock Text="{Binding Label}" FontWeight="SemiBold" />
                                                 <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}"
+                                                <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Status}" Foreground="{StaticResource Muted}"
+                                                <TextBlock Text="{Binding Status}" Foreground="{DynamicResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Session.Summary}" Foreground="{StaticResource Muted}"
+                                                <TextBlock Text="{Binding Session.Summary}" Foreground="{DynamicResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
@@ -536,12 +372,12 @@
                                             </Grid.ColumnDefinitions>
                                             <StackPanel>
                                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Transport}" Foreground="{StaticResource Muted}"
+                                                <TextBlock Text="{Binding Transport}" Foreground="{DynamicResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />
                                                 <TextBlock Text="{Binding Charge}" TextWrapping="Wrap" Margin="0,4,0,0" />
-                                                <TextBlock Text="{Binding Summary}" Foreground="{StaticResource Muted}"
+                                                <TextBlock Text="{Binding Summary}" Foreground="{DynamicResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" />
-                                                <TextBlock Text="Тип устройства не определён" Foreground="{StaticResource Muted}"
+                                                <TextBlock Text="Тип устройства не определён" Foreground="{DynamicResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
                                                            Visibility="{Binding Unclassified, Converter={StaticResource VisibleWhenTrue}}" />
                                             </StackPanel>
@@ -555,231 +391,263 @@
                         </ItemsControl>
                     </StackPanel>
                 </ScrollViewer>
-                <ScrollViewer x:Name="SettingsView" Visibility="Collapsed"
-                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <Border Style="{StaticResource Card}" Margin="0,0,0,8">
+                <DockPanel x:Name="SettingsView" Visibility="Collapsed">
+                    <UniformGrid DockPanel.Dock="Top" Columns="3" Margin="0,0,0,8">
+                        <Button x:Name="GeneralTab" Content="Общие" Tag="Selected" Style="{StaticResource TabButton}" Click="SettingsPageClicked" />
+                        <Button x:Name="StripTab" Content="Полоса" Style="{StaticResource TabButton}" Click="SettingsPageClicked" />
+                        <Button x:Name="OrderTab" Content="Состав" Style="{StaticResource TabButton}" Click="SettingsPageClicked" />
+                    </UniformGrid>
+                    <StackPanel x:Name="StripPreview" DockPanel.Dock="Top" Visibility="Collapsed">
+                        <Border Background="{DynamicResource Field}" CornerRadius="9" Padding="2,5" Margin="0,0,0,6">
                             <StackPanel>
-                                <TextBlock Text="Приложение" Style="{StaticResource SectionHeading}" />
-                                <CheckBox x:Name="AutoStart" Content="Запускать при входе в Windows" Click="AutoStartChanged" />
-                                <TextBlock x:Name="AutoStartHint" TextWrapping="Wrap" Foreground="{StaticResource Muted}"
-                                           FontSize="12" Margin="26,3,0,0" Visibility="Collapsed" />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}" Margin="0,0,0,8">
-                            <StackPanel>
-                                <TextBlock Text="Уведомления" Style="{StaticResource SectionHeading}" />
-                                <CheckBox x:Name="Notifications" Content="Показывать уведомления" Click="NotificationsChanged" />
-                                <StackPanel IsEnabled="{Binding IsChecked, ElementName=Notifications}">
-                                    <CheckBox x:Name="QuietFullscreen" Content="Не беспокоить в полноэкранном режиме" Click="NotificationsChanged" />
-                                    <CheckBox x:Name="UpdateAlerts" Content="Сообщать о готовых обновлениях" Click="NotificationsChanged" />
-                                    <TextBlock Text="Пороги и напоминания для каждого устройства доступны в меню «⋯ → Настроить»."
-                                               Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}" Margin="0,0,0,8">
-                            <StackPanel>
-                                <TextBlock Text="Индикаторы заряда" Style="{StaticResource SectionHeading}" />
-                                <CheckBox x:Name="ShowTaskbarIndicators" Content="Показывать индикаторы заряда"
-                                          Click="TaskbarIndicatorsChanged" />
-                                <StackPanel IsEnabled="{Binding IsChecked, ElementName=ShowTaskbarIndicators}">
-                                    <WrapPanel Margin="0,5,0,7">
-                                        <Button x:Name="MoveIndicatorPosition" Content="Переместить полосу" Margin="0,0,8,0"
-                                                Click="MoveIndicatorPositionClicked" />
-                                        <Button x:Name="ResetIndicatorPosition" Content="Вернуть к часам"
-                                                Click="ResetIndicatorPositionClicked" />
-                                    </WrapPanel>
-                                    <TextBlock x:Name="IndicatorMoveHint" Visibility="Collapsed"
-                                               Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
-                                               AutomationProperties.LiveSetting="Polite" Margin="0,0,0,7" />
-                                    <Label Content="Монитор" Target="{Binding ElementName=TaskbarMonitor}" Padding="0,2,0,4"
-                                           Foreground="{StaticResource Muted}" />
-                                    <ComboBox x:Name="TaskbarMonitor" DisplayMemberPath="Label"
-                                              Margin="0,0,0,8" SelectionChanged="TaskbarMonitorChanged" />
-                                    <CheckBox x:Name="TaskbarShowOverFullscreen" Content="Показывать поверх полноэкранных приложений"
-                                              Click="TaskbarOptionsChanged" />
-                                    <CheckBox x:Name="TaskbarShowValues" Content="Показывать значения заряда рядом со значками"
-                                              Click="TaskbarOptionsChanged" />
-                                    <CheckBox x:Name="TaskbarOnlyWithCharge" Content="Скрывать устройства без показаний заряда"
-                                              Click="TaskbarOptionsChanged" />
-                                    <CheckBox x:Name="TaskbarOnePerKind" Content="Показывать по одному устройству каждого типа"
-                                              Click="TaskbarOptionsChanged" />
-                                    <TextBlock Text="Типы устройств" FontWeight="SemiBold" Foreground="{StaticResource Muted}"
-                                               Margin="0,9,0,2" />
-                                    <UniformGrid Columns="2">
-                                        <CheckBox x:Name="HeadsetOption" Tag="Headset" Content="Наушники" Click="TaskbarKindChanged" />
-                                        <CheckBox x:Name="MouseOption" Tag="Mouse" Content="Мыши" Click="TaskbarKindChanged" />
-                                        <CheckBox x:Name="KeyboardOption" Tag="Keyboard" Content="Клавиатуры" Click="TaskbarKindChanged" />
-                                        <CheckBox x:Name="GamepadOption" Tag="Gamepad" Content="Геймпады" Click="TaskbarKindChanged" />
-                                    </UniformGrid>
-                                    <TextBlock Foreground="{StaticResource Muted}" FontSize="12" Margin="0,9,0,4">
-                                        <Run Text="Порог низкого заряда " /><Run Text="{Binding Value, ElementName=TaskbarLowCharge, Mode=OneWay, StringFormat={}{0:0}%}" />
-                                    </TextBlock>
-                                    <Slider x:Name="TaskbarLowCharge" Minimum="0" Maximum="100" TickFrequency="1"
-                                            LargeChange="5" IsSnapToTickEnabled="True" AutomationProperties.Name="Порог низкого заряда"
-                                            ValueChanged="TaskbarLowChargeChanged" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}" Margin="0,0,0,8">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,10">
-                                    <Button x:Name="ResetAppearance" Content="Сбросить" DockPanel.Dock="Right" FontSize="12"
-                                            Padding="9,4" Click="ResetAppearanceClicked" />
-                                    <TextBlock Text="Вид индикаторов" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                </DockPanel>
-                                <Border Background="{StaticResource Field}" CornerRadius="9" Padding="2,8" Margin="0,0,0,10">
-                                    <StackPanel>
-                                        <ScrollViewer x:Name="PreviewScroller" HorizontalScrollBarVisibility="Auto"
-                                                      VerticalScrollBarVisibility="Disabled">
-                                            <StackPanel x:Name="IndicatorPreview" Orientation="Horizontal"
-                                                        HorizontalAlignment="Center" UseLayoutRounding="True" />
-                                        </ScrollViewer>
-                                        <TextBlock x:Name="PreviewEmpty" Text="Пример · нет устройств для показа"
-                                                   HorizontalAlignment="Center" Margin="0,4,0,0"
-                                                   Foreground="{StaticResource Muted}" FontSize="12" />
-                                    </StackPanel>
-                                </Border>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="100" />
-                                        <ColumnDefinition />
-                                        <ColumnDefinition Width="42" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="32" />
-                                        <RowDefinition Height="32" />
-                                        <RowDefinition Height="32" />
-                                        <RowDefinition Height="32" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock VerticalAlignment="Center" FontSize="13" Text="Значки" />
-                                    <Slider x:Name="IconSize" Grid.Column="1" Minimum="12" Maximum="22" TickFrequency="1"
-                                            IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Размер значков" />
-                                    <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                               Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=IconSize}" />
-                                    <TextBlock Grid.Row="1" VerticalAlignment="Center" FontSize="13" Text="Шрифт" />
-                                    <Slider x:Name="ValueSize" Grid.Row="1" Grid.Column="1" Minimum="10" Maximum="17" TickFrequency="1"
-                                            IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Размер шрифта" />
-                                    <TextBlock Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                               Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=ValueSize}" />
-                                    <TextBlock Grid.Row="2" VerticalAlignment="Center" FontSize="13" Text="Интервал" />
-                                    <Slider x:Name="ItemSpacing" Grid.Row="2" Grid.Column="1" Minimum="4" Maximum="24" TickFrequency="1"
-                                            IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Интервал между устройствами" />
-                                    <TextBlock Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                               Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=ItemSpacing}" />
-                                    <TextBlock Grid.Row="3" VerticalAlignment="Center" FontSize="13" Text="Прозрачность" />
-                                    <Slider x:Name="ValueTransparency" Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="100"
-                                            TickFrequency="5" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True"
-                                            ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Прозрачность значков и заряда" />
-                                    <TextBlock Grid.Row="3" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                               Foreground="{StaticResource Accent}" Text="{Binding Value, ElementName=ValueTransparency, StringFormat={}{0:0}%}" />
-                                </Grid>
-                                <TextBlock Text="При наведении и низком заряде значок и процент видны полностью."
-                                           TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,3,0,0" />
-                                <Border Height="1" Margin="0,10,0,8" Background="{StaticResource PanelLine}" />
-                                <CheckBox x:Name="UseIndicatorColors" Content="Цвет по уровню заряда" Click="ColorModeChanged" />
-                                <StackPanel Visibility="{Binding IsChecked, ElementName=UseIndicatorColors, Converter={StaticResource VisibleWhenTrue}}">
-                                    <UniformGrid Columns="2">
-                                        <StackPanel Margin="0,5,5,0">
-                                            <Label Content="Низкий" Target="{Binding ElementName=LowColor}" Foreground="{StaticResource Muted}" FontSize="12" Padding="0,0,0,4" />
-                                            <ComboBox x:Name="LowColor" Style="{StaticResource ColorPicker}" />
-                                        </StackPanel>
-                                        <StackPanel Margin="5,5,0,0">
-                                            <Label Content="Средний" Target="{Binding ElementName=MediumColor}" Foreground="{StaticResource Muted}" FontSize="12" Padding="0,0,0,4" />
-                                            <ComboBox x:Name="MediumColor" Style="{StaticResource ColorPicker}" />
-                                        </StackPanel>
-                                        <StackPanel Margin="0,10,5,0">
-                                            <Label Content="Высокий" Target="{Binding ElementName=HighColor}" Foreground="{StaticResource Muted}" FontSize="12" Padding="0,0,0,4" />
-                                            <ComboBox x:Name="HighColor" Style="{StaticResource ColorPicker}" />
-                                        </StackPanel>
-                                        <StackPanel Margin="5,10,0,0">
-                                            <Label Content="Зарядка" Target="{Binding ElementName=ChargingColor}" Foreground="{StaticResource Muted}" FontSize="12" Padding="0,0,0,4" />
-                                            <ComboBox x:Name="ChargingColor" Style="{StaticResource ColorPicker}" />
-                                        </StackPanel>
-                                    </UniformGrid>
-                                    <TextBlock Text="Низкий заряд определяется заданным порогом. Выше порога и до 50% — средний, далее — высокий."
-                                               Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,9,0,0" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="DeviceOptionsCard" Style="{StaticResource Card}"
-                                IsEnabled="{Binding IsChecked, ElementName=ShowTaskbarIndicators}" Visibility="Collapsed"
-                                Margin="0,0,0,8">
-                            <StackPanel>
-                                <TextBlock Text="Устройства на полосе заряда" Style="{StaticResource SectionHeading}" />
-                                <TextBlock Text="Стрелки задают порядок на полосе и приоритет, если места мало."
-                                           Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,7" TextWrapping="Wrap" />
-                                <ItemsControl x:Name="DeviceOptions">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid Margin="0,0,0,4">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <CheckBox Tag="{Binding Id}" IsChecked="{Binding Enabled, Mode=OneWay}"
-                                                          Click="TaskbarDeviceChanged" AutomationProperties.Name="{Binding Name}">
-                                                    <StackPanel Margin="0,3">
-                                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
-                                                        <TextBlock Text="{Binding Transport}" FontSize="11"
-                                                                   Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
-                                                    </StackPanel>
-                                                </CheckBox>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0"
-                                                            VerticalAlignment="Center"
-                                                            Visibility="{Binding CanOrder, Converter={StaticResource VisibleWhenTrue}}">
-                                                    <Button x:Name="MoveEarlier" Content="↑" Tag="{Binding Id}" Style="{StaticResource IndicatorOrderButton}"
-                                                            IsEnabled="{Binding CanMoveUp}" Click="MoveIndicatorUp"
-                                                            ToolTip="{Binding MoveUpLabel}" AutomationProperties.Name="{Binding MoveUpLabel}" />
-                                                    <Button x:Name="MoveLater" Content="↓" Tag="{Binding Id}" Style="{StaticResource IndicatorOrderButton}"
-                                                            Margin="4,0,0,0"
-                                                            IsEnabled="{Binding CanMoveDown}" Click="MoveIndicatorDown"
-                                                            ToolTip="{Binding MoveDownLabel}" AutomationProperties.Name="{Binding MoveDownLabel}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <Button x:Name="ResetIndicatorOrder" Content="Сбросить порядок" HorizontalAlignment="Left"
-                                        Margin="0,5,0,0" Click="ResetIndicatorOrderClicked" />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}" Margin="0,0,0,8">
-                            <StackPanel>
-                                <TextBlock Text="Геймпады" Style="{StaticResource SectionHeading}" />
-                                <TextBlock Text="DualSense передаёт заряд по HID с шагом 10%. Если точный процент недоступен, показываем диапазон."
-                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" />
-                                <CheckBox x:Name="DualSenseCompatibility" Content="Режим совместимости DualSense"
-                                          Click="DualSenseCompatibilityChanged" />
-                                <TextBlock Text="Отключает запрос расширенных Bluetooth-отчётов. Для сброса уже включённого режима выключите контроллер и подключите его снова."
-                                           Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"
-                                           Margin="25,0,0,0" />
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="UpdatesCard" Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Text="Обновления" Style="{StaticResource SectionHeading}" />
-                                <TextBlock x:Name="InstalledVersion" Foreground="{StaticResource Muted}" FontSize="12" />
-                                <TextBlock x:Name="UpdateStatus" Margin="0,5,0,0" TextWrapping="Wrap"
-                                           AutomationProperties.LiveSetting="Polite" />
-                                <ProgressBar x:Name="DownloadProgress" Minimum="0" Maximum="100" Height="5"
-                                             Foreground="{StaticResource Accent}" Margin="0,8,0,0"
-                                             AutomationProperties.Name="Загрузка обновления" Visibility="Collapsed" />
-                                <StackPanel x:Name="UpdateNotesBlock" Margin="0,8,0,0" Visibility="Collapsed">
-                                    <TextBlock Text="Что нового" FontWeight="SemiBold" Margin="0,0,0,3" />
-                                    <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" Foreground="{StaticResource Muted}" />
-                                </StackPanel>
-                                <WrapPanel Margin="0,9,0,0">
-                                    <Button x:Name="CheckForUpdates" Content="Проверить обновления"
-                                            HorizontalAlignment="Left" Click="CheckForUpdatesClicked" />
-                                    <Button x:Name="Restart" Content="Перезапустить сейчас" HorizontalAlignment="Left"
-                                            Click="RestartClicked" Visibility="Collapsed" />
-                                </WrapPanel>
+                                <ScrollViewer x:Name="PreviewScroller" HorizontalScrollBarVisibility="Auto"
+                                              VerticalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="IndicatorPreview" Orientation="Horizontal"
+                                                HorizontalAlignment="Center" UseLayoutRounding="True" />
+                                </ScrollViewer>
+                                <TextBlock x:Name="PreviewEmpty" Text="Пример · нет устройств для показа"
+                                           HorizontalAlignment="Center" Margin="0,4,0,0"
+                                           Foreground="{DynamicResource Muted}" FontSize="12" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
-                </ScrollViewer>
+                    <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <StackPanel x:Name="GeneralPage">
+                                <Border Style="{StaticResource Card}" Margin="{StaticResource CardGap}">
+                                    <StackPanel>
+                                        <TextBlock Text="Приложение" Style="{StaticResource SectionHeading}" />
+                                        <DockPanel Margin="0,0,0,8">
+                                            <Label Content="Тема панели" Target="{Binding ElementName=ThemePicker}" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" Padding="0,0,14,0" />
+                                            <ComboBox x:Name="ThemePicker" SelectionChanged="ThemeChanged" AutomationProperties.Name="Тема панели">
+                                                <ComboBoxItem Content="Тёмная" />
+                                                <ComboBoxItem Content="Светлая" />
+                                                <ComboBoxItem Content="Как в Windows" />
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <CheckBox x:Name="AutoStart" Content="Запускать при входе в Windows" Click="AutoStartChanged" />
+                                        <TextBlock x:Name="AutoStartHint" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"
+                                                   FontSize="12" Margin="26,3,0,0" Visibility="Collapsed" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}" Margin="{StaticResource CardGap}">
+                                    <StackPanel>
+                                        <TextBlock Text="Уведомления" Style="{StaticResource SectionHeading}" />
+                                        <CheckBox x:Name="Notifications" Content="Показывать уведомления" Click="NotificationsChanged" />
+                                        <StackPanel IsEnabled="{Binding IsChecked, ElementName=Notifications}">
+                                            <CheckBox x:Name="QuietFullscreen" Content="Не беспокоить в полноэкранном режиме" Click="NotificationsChanged" />
+                                            <CheckBox x:Name="UpdateAlerts" Content="Сообщать о готовых обновлениях" Click="NotificationsChanged" />
+                                            <TextBlock Text="Пороги и напоминания для каждого устройства доступны в меню «⋯ → Настроить»."
+                                                       Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}" Margin="{StaticResource CardGap}">
+                                    <StackPanel>
+                                        <TextBlock Text="Геймпады" Style="{StaticResource SectionHeading}" />
+                                        <TextBlock Text="DualSense передаёт заряд по HID с шагом 10%. Если точный процент недоступен, показываем диапазон."
+                                                   Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                        <CheckBox x:Name="DualSenseCompatibility" Content="Режим совместимости DualSense"
+                                                  Click="DualSenseCompatibilityChanged" />
+                                        <TextBlock Text="Отключает запрос расширенных Bluetooth-отчётов. Для сброса уже включённого режима выключите контроллер и подключите его снова."
+                                                   Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap"
+                                                   Margin="25,0,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="UpdatesCard" Style="{StaticResource Card}">
+                                    <StackPanel>
+                                        <TextBlock Text="Обновления" Style="{StaticResource SectionHeading}" />
+                                        <TextBlock x:Name="InstalledVersion" Foreground="{DynamicResource Muted}" FontSize="12" />
+                                        <TextBlock x:Name="UpdateStatus" Margin="0,5,0,0" TextWrapping="Wrap"
+                                                   AutomationProperties.LiveSetting="Polite" />
+                                        <ProgressBar x:Name="DownloadProgress" Minimum="0" Maximum="100" Height="5"
+                                                     Foreground="{DynamicResource Accent}" Margin="0,8,0,0"
+                                                     AutomationProperties.Name="Загрузка обновления" Visibility="Collapsed" />
+                                        <StackPanel x:Name="UpdateNotesBlock" Margin="0,8,0,0" Visibility="Collapsed">
+                                            <TextBlock Text="Что нового" FontWeight="SemiBold" Margin="0,0,0,3" />
+                                            <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" />
+                                        </StackPanel>
+                                        <WrapPanel Margin="0,9,0,0">
+                                            <Button x:Name="CheckForUpdates" Content="Проверить обновления"
+                                                    HorizontalAlignment="Left" Click="CheckForUpdatesClicked" />
+                                            <Button x:Name="Restart" Content="Перезапустить сейчас" HorizontalAlignment="Left"
+                                                    Click="RestartClicked" Visibility="Collapsed" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                            <CheckBox x:Name="ShowTaskbarIndicators" Content="Показывать индикаторы заряда"
+                                              Visibility="{Binding Visibility, ElementName=StripPreview}" Margin="0,0,0,6" Click="TaskbarIndicatorsChanged" />
+                            <StackPanel x:Name="StripPage" Visibility="Collapsed">
+                                <Border Style="{StaticResource Card}" Margin="{StaticResource CardGap}">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,10">
+                                            <Button x:Name="ResetAppearance" Content="Сбросить" DockPanel.Dock="Right" FontSize="12"
+                                                    Padding="9,4" Click="ResetAppearanceClicked" />
+                                            <TextBlock Text="Вид индикаторов" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                        </DockPanel>
+                                        <UniformGrid Columns="3" Margin="0,0,0,10">
+                                            <Button x:Name="IconsPreset" Style="{StaticResource Preset}" Click="ApplyPreset" Content="Только значки" />
+                                            <Button x:Name="ValuesPreset" Style="{StaticResource Preset}" Click="ApplyPreset" Content="Значки и заряд" />
+                                            <Button x:Name="LargePreset" Style="{StaticResource Preset}" Click="ApplyPreset" Content="Крупный текст" />
+                                        </UniformGrid>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="100" />
+                                                <ColumnDefinition />
+                                                <ColumnDefinition Width="42" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="32" />
+                                                <RowDefinition Height="32" />
+                                                <RowDefinition Height="32" />
+                                                <RowDefinition Height="32" />
+                                            </Grid.RowDefinitions>
+                                            <TextBlock VerticalAlignment="Center" FontSize="13" Text="Значки" />
+                                            <Slider x:Name="IconSize" Grid.Column="1" Minimum="12" Maximum="22" TickFrequency="1"
+                                                    IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Размер значков" />
+                                            <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource Accent}" Text="{Binding Value, ElementName=IconSize}" />
+                                            <TextBlock Grid.Row="1" VerticalAlignment="Center" FontSize="13" Text="Шрифт" />
+                                            <Slider x:Name="ValueSize" Grid.Row="1" Grid.Column="1" Minimum="10" Maximum="17" TickFrequency="1"
+                                                    IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Размер шрифта" />
+                                            <TextBlock Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource Accent}" Text="{Binding Value, ElementName=ValueSize}" />
+                                            <TextBlock Grid.Row="2" VerticalAlignment="Center" FontSize="13" Text="Интервал" />
+                                            <Slider x:Name="ItemSpacing" Grid.Row="2" Grid.Column="1" Minimum="4" Maximum="24" TickFrequency="1"
+                                                    IsSnapToTickEnabled="True" ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Интервал между устройствами" />
+                                            <TextBlock Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource Accent}" Text="{Binding Value, ElementName=ItemSpacing}" />
+                                            <TextBlock Grid.Row="3" VerticalAlignment="Center" FontSize="13" Text="Прозрачность" />
+                                            <Slider x:Name="ValueTransparency" Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="100"
+                                                    TickFrequency="5" SmallChange="5" LargeChange="10" IsSnapToTickEnabled="True"
+                                                    ValueChanged="IndicatorSizeChanged" AutomationProperties.Name="Прозрачность значков и заряда" />
+                                            <TextBlock Grid.Row="3" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource Accent}" Text="{Binding Value, ElementName=ValueTransparency, StringFormat={}{0:0}%}" />
+                                        </Grid>
+                                        <TextBlock Text="При наведении и низком заряде значок и процент видны полностью."
+                                                   TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,3,0,0" />
+                                        <Border Height="1" Margin="0,10,0,8" Background="{DynamicResource PanelLine}" />
+                                        <CheckBox x:Name="UseIndicatorColors" Content="Цвет по уровню заряда" Click="ColorModeChanged" />
+                                        <StackPanel Visibility="{Binding IsChecked, ElementName=UseIndicatorColors, Converter={StaticResource VisibleWhenTrue}}">
+                                            <UniformGrid Columns="2">
+                                                <StackPanel Margin="0,5,5,0">
+                                                    <Label Content="Низкий" Target="{Binding ElementName=LowColor}" Foreground="{DynamicResource Muted}" FontSize="12" Padding="0,0,0,4" />
+                                                    <ComboBox x:Name="LowColor" Style="{StaticResource ColorPicker}" />
+                                                </StackPanel>
+                                                <StackPanel Margin="5,5,0,0">
+                                                    <Label Content="Средний" Target="{Binding ElementName=MediumColor}" Foreground="{DynamicResource Muted}" FontSize="12" Padding="0,0,0,4" />
+                                                    <ComboBox x:Name="MediumColor" Style="{StaticResource ColorPicker}" />
+                                                </StackPanel>
+                                                <StackPanel Margin="0,10,5,0">
+                                                    <Label Content="Высокий" Target="{Binding ElementName=HighColor}" Foreground="{DynamicResource Muted}" FontSize="12" Padding="0,0,0,4" />
+                                                    <ComboBox x:Name="HighColor" Style="{StaticResource ColorPicker}" />
+                                                </StackPanel>
+                                                <StackPanel Margin="5,10,0,0">
+                                                    <Label Content="Зарядка" Target="{Binding ElementName=ChargingColor}" Foreground="{DynamicResource Muted}" FontSize="12" Padding="0,0,0,4" />
+                                                    <ComboBox x:Name="ChargingColor" Style="{StaticResource ColorPicker}" />
+                                                </StackPanel>
+                                            </UniformGrid>
+                                            <TextBlock Text="Низкий заряд определяется заданным порогом. Выше порога и до 50% — средний, далее — высокий."
+                                                       Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,9,0,0" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource Card}" Margin="{StaticResource CardGap}">
+                                    <StackPanel>
+                                        <TextBlock Text="Размещение и показ" Style="{StaticResource SectionHeading}" />
+                                        <StackPanel IsEnabled="{Binding IsChecked, ElementName=ShowTaskbarIndicators}">
+                                            <WrapPanel Margin="0,5,0,7">
+                                                <Button x:Name="MoveIndicatorPosition" Content="Переместить полосу" Margin="0,0,8,0"
+                                                        Click="MoveIndicatorPositionClicked" />
+                                                <Button x:Name="ResetIndicatorPosition" Content="Вернуть к часам"
+                                                        Click="ResetIndicatorPositionClicked" />
+                                            </WrapPanel>
+                                            <TextBlock x:Name="IndicatorMoveHint" Visibility="Collapsed"
+                                                       Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap"
+                                                       AutomationProperties.LiveSetting="Polite" Margin="0,0,0,7" />
+                                            <Label Content="Монитор" Target="{Binding ElementName=TaskbarMonitor}" Padding="0,2,0,4"
+                                                   Foreground="{DynamicResource Muted}" />
+                                            <ComboBox x:Name="TaskbarMonitor" DisplayMemberPath="Label"
+                                                      Margin="0,0,0,8" SelectionChanged="TaskbarMonitorChanged" />
+                                            <CheckBox x:Name="TaskbarShowOverFullscreen" Content="Показывать поверх полноэкранных приложений"
+                                                      Click="TaskbarOptionsChanged" />
+                                            <CheckBox x:Name="TaskbarShowValues" Content="Показывать значения заряда рядом со значками"
+                                                      Click="TaskbarOptionsChanged" />
+                                            <TextBlock Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,9,0,4">
+                                                <Run Text="Порог низкого заряда " /><Run Text="{Binding Value, ElementName=TaskbarLowCharge, Mode=OneWay, StringFormat={}{0:0}%}" />
+                                            </TextBlock>
+                                            <Slider x:Name="TaskbarLowCharge" Minimum="0" Maximum="100" TickFrequency="1"
+                                                    LargeChange="5" IsSnapToTickEnabled="True" AutomationProperties.Name="Порог низкого заряда"
+                                                    ValueChanged="TaskbarLowChargeChanged" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel x:Name="OrderPage" Visibility="Collapsed">
+                                <Border Style="{StaticResource Card}" Margin="{StaticResource CardGap}">
+                                    <StackPanel>
+                                        <TextBlock Text="Что показывать на полосе" Style="{StaticResource SectionHeading}" />
+                                            <CheckBox x:Name="TaskbarOnlyWithCharge" Content="Скрывать устройства без показаний заряда"
+                                                      Click="TaskbarOptionsChanged" />
+                                            <CheckBox x:Name="TaskbarOnePerKind" Content="Показывать по одному устройству каждого типа"
+                                                      Click="TaskbarOptionsChanged" />
+                                            <TextBlock Text="Типы устройств" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"
+                                                       Margin="0,9,0,2" />
+                                            <UniformGrid Columns="2">
+                                                <CheckBox x:Name="HeadsetOption" Tag="Headset" Content="Наушники" Click="TaskbarKindChanged" />
+                                                <CheckBox x:Name="MouseOption" Tag="Mouse" Content="Мыши" Click="TaskbarKindChanged" />
+                                                <CheckBox x:Name="KeyboardOption" Tag="Keyboard" Content="Клавиатуры" Click="TaskbarKindChanged" />
+                                                <CheckBox x:Name="GamepadOption" Tag="Gamepad" Content="Геймпады" Click="TaskbarKindChanged" />
+                                            </UniformGrid>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="DeviceOptionsCard" Style="{StaticResource Card}"
+                                        IsEnabled="{Binding IsChecked, ElementName=ShowTaskbarIndicators}" Visibility="Collapsed"
+                                        Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <TextBlock Text="Порядок устройств" Style="{StaticResource SectionHeading}" />
+                                        <TextBlock Text="Стрелки задают порядок на полосе и приоритет, если места мало."
+                                                   Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,0,0,7" TextWrapping="Wrap" />
+                                        <ItemsControl x:Name="DeviceOptions">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,0,0,4">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <CheckBox Tag="{Binding Id}" IsChecked="{Binding Enabled, Mode=OneWay}"
+                                                                  Click="TaskbarDeviceChanged" AutomationProperties.Name="{Binding Name}">
+                                                            <StackPanel Margin="0,3">
+                                                                <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                                                <TextBlock Text="{Binding Transport}" FontSize="11"
+                                                                           Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
+                                                            </StackPanel>
+                                                        </CheckBox>
+                                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0"
+                                                                    VerticalAlignment="Center"
+                                                                    Visibility="{Binding CanOrder, Converter={StaticResource VisibleWhenTrue}}">
+                                                            <Button x:Name="MoveEarlier" Content="↑" Tag="{Binding Id}" Style="{StaticResource IndicatorOrderButton}"
+                                                                    IsEnabled="{Binding CanMoveUp}" Click="MoveIndicatorUp"
+                                                                    ToolTip="{Binding MoveUpLabel}" AutomationProperties.Name="{Binding MoveUpLabel}" />
+                                                            <Button x:Name="MoveLater" Content="↓" Tag="{Binding Id}" Style="{StaticResource IndicatorOrderButton}"
+                                                                    Margin="4,0,0,0"
+                                                                    IsEnabled="{Binding CanMoveDown}" Click="MoveIndicatorDown"
+                                                                    ToolTip="{Binding MoveDownLabel}" AutomationProperties.Name="{Binding MoveDownLabel}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <Button x:Name="ResetIndicatorOrder" Content="Сбросить порядок" HorizontalAlignment="Left"
+                                                Margin="0,5,0,0" Click="ResetIndicatorOrderClicked" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
             </Grid>
         </DockPanel>
     </Border>

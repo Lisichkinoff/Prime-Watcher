@@ -47,6 +47,7 @@ internal partial class TrayPanel : Window
     public TrayPanel()
     {
         InitializeComponent();
+        ApplyTheme(PanelTheme.Dark);
         foreach (var picker in new[] { LowColor, MediumColor, HighColor, ChargingColor })
             picker.ItemsSource = IndicatorSwatch.All;
         SizeChanged += (_, _) =>
@@ -54,9 +55,11 @@ internal partial class TrayPanel : Window
             if (IsVisible)
                 PositionPanel();
         };
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, RefreshPanelBounds);
         PreviewKeyDown += (_, args) =>
         {
-            if (args.Key == Key.Escape && !TargetCharge.IsDropDownOpen && !HistoryDevice.IsDropDownOpen && !TaskbarMonitor.IsDropDownOpen
+            if (args.Key == Key.Escape && !ThemePicker.IsDropDownOpen && !HistoryBattery.IsDropDownOpen
+                && !TargetCharge.IsDropDownOpen && !HistoryDevice.IsDropDownOpen && !TaskbarMonitor.IsDropDownOpen
                 && !LowColor.IsDropDownOpen && !MediumColor.IsDropDownOpen && !HighColor.IsDropDownOpen && !ChargingColor.IsDropDownOpen)
                 Hide();
         };
@@ -74,8 +77,15 @@ internal partial class TrayPanel : Window
         currentTimeline = timeline;
         var now = DateTimeOffset.UtcNow;
         var rows = devices.Where(device => device.ShowInPanel)
-            .OrderByDescending(device => device.HasCurrentReading)
+            .OrderByDescending(device => string.Equals(device.Device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(device => cardOrder.GetValueOrDefault(device.Device.Id, int.MaxValue))
             .Select(device => MakeRow(device, settings, timeline, now)).ToArray();
+        foreach (var row in rows)
+            if (cardOrder.TryAdd(row.Id, nextCardIndex))
+                nextCardIndex++;
+        foreach (string id in cardOrder.Keys.Where(id => !DeviceSample.IsStableId(id)
+            && !rows.Any(row => row.Id == id)).ToArray())
+            cardOrder.Remove(id);
         SetRows(Devices, rows.Where(row => row.Connected && !row.Hidden && !row.WithoutReading));
         SetRows(UnreadDevices, rows.Where(row => row.WithoutReading && !row.Hidden), UnreadSection, "Без показаний");
         SetRows(OfflineDevices, rows.Where(row => !row.Connected && !row.Hidden), OfflineSection, "Отключённые");
@@ -86,7 +96,7 @@ internal partial class TrayPanel : Window
             AlertChoices.Children.Clear();
         }
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Empty.Text = refreshing ? "Обновляем…" : scanned ? "Нет показаний заряда." : "Поиск подключённых устройств…";
+        Empty.Text = refreshing ? "Обновляем…" : scanned ? "Подключите устройство и нажмите «Обновить». Если заряда нет, откройте диагностику." : "Поиск подключённых устройств…";
 
         var diagnostics = devices.Where(device => device.Connected)
             .Select(state => new DiagnosticRow(state.Device.Id, state.Device.Name,
@@ -125,28 +135,35 @@ internal partial class TrayPanel : Window
         ResetIndicatorOrder.IsEnabled = customOrder;
         foreach (var option in deviceOptions)
             option.Enabled = settings.IsTaskbarDeviceEnabled(option.Id);
-        if (SettingsView.Visibility == Visibility.Visible)
+        if (SettingsView.Visibility == Visibility.Visible && StripPreview.Visibility == Visibility.Visible)
             UpdateIndicatorPreview();
-        if (historyChanged && HistoryView.IsVisible)
-            RefreshHistory();
-        else if (HistoryView.IsVisible)
-            RefreshForecast();
+        if (HistoryView.Visibility == Visibility.Visible && (IsVisible || !IsLoaded))
+        {
+            if (historyChanged)
+                RefreshHistory();
+            else
+                RefreshForecast();
+        }
     }
 
     private Brush ChargeBrush(DeviceState device, AppSettings settings)
     {
+        if (contrastPanel)
+            return SystemColors.WindowTextBrush;
         if (!device.HasCurrentReading)
             return (Brush)FindResource("Muted");
         var reading = device.PrimaryReading;
         var color = settings.Indicators.ColorFor(reading, device.IsCharging, false, settings.LowChargeFor(device.Device));
         if (!settings.Indicators.UseColors && device.IsCharging)
             return (Brush)FindResource("Charging");
-        return color == IndicatorColor.Auto ? (Brush)FindResource("Accent") : IndicatorSwatch.Resolve(color, light: false);
+        return color == IndicatorColor.Auto ? (Brush)FindResource("Accent") : IndicatorSwatch.Resolve(color, lightPanel);
     }
 
     public void SetOptions(AppSettings settings)
     {
         settingOptions = true;
+        ApplyTheme(settings.Theme);
+        ThemePicker.SelectedIndex = (int)settings.Theme;
         autoStartRequested = settings.AutoStart;
         AutoStart.IsChecked = updatesEnabled && autoStartRequested;
         Notifications.IsChecked = settings.NotificationsEnabled;
@@ -164,6 +181,9 @@ internal partial class TrayPanel : Window
         GamepadOption.IsChecked = settings.IsTaskbarKindEnabled(DeviceKind.Gamepad);
         TaskbarLowCharge.Value = settings.TaskbarLowCharge;
         var options = settings.Indicators;
+        IconsPreset.Tag = !settings.TaskbarShowValues ? "Selected" : null;
+        ValuesPreset.Tag = settings.TaskbarShowValues && options.FontSize == 13 ? "Selected" : null;
+        LargePreset.Tag = settings.TaskbarShowValues && options.FontSize == 17 ? "Selected" : null;
         IconSize.Value = options.IconSize;
         ValueSize.Value = options.FontSize;
         ItemSpacing.Value = options.Spacing;
@@ -202,6 +222,21 @@ internal partial class TrayPanel : Window
         settingOptions = true;
         SetMonitorOptions(currentSettings.TaskbarMonitor);
         settingOptions = false;
+        RefreshPanelBounds();
+    }
+
+    internal static Size PanelBounds(Rectangle area, double scale) =>
+        new(Math.Clamp(area.Width / scale - 24, 1, 432), Math.Clamp(area.Height / scale - 24, 1, 600));
+
+    private void RefreshPanelBounds()
+    {
+        if (!IsVisible)
+            return;
+        var area = Forms.Screen.FromPoint(anchor).WorkingArea;
+        var bounds = PanelBounds(area, VisualTreeHelper.GetDpi(this).DpiScaleX);
+        MaxWidth = bounds.Width;
+        MaxHeight = bounds.Height;
+        PositionPanel();
     }
 
     private void UpdateIndicatorPreview()
@@ -283,8 +318,35 @@ internal partial class TrayPanel : Window
         Notice.Visibility = Visibility.Visible;
     }
 
-    public void ScrollToUpdates() =>
+    public void ScrollToUpdates()
+    {
+        SelectSettingsPage(GeneralTab);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => UpdatesCard.BringIntoView()));
+    }
+
+    private void SettingsPageClicked(object sender, RoutedEventArgs args) => SelectSettingsPage((Button)sender);
+
+    private void SelectSettingsPage(Button tab)
+    {
+        foreach (var (button, page) in new[] { (GeneralTab, GeneralPage), (StripTab, StripPage), (OrderTab, OrderPage) })
+        {
+            button.Tag = button == tab ? "Selected" : null;
+            page.Visibility = button == tab ? Visibility.Visible : Visibility.Collapsed;
+        }
+        StripPreview.Visibility = tab == GeneralTab ? Visibility.Collapsed : Visibility.Visible;
+        SettingsScroll.ScrollToTop();
+        if (tab != StripTab)
+            MoveIndicatorsCancelled?.Invoke();
+        UpdateIndicatorPreview();
+    }
+
+    private void ApplyPreset(object sender, RoutedEventArgs args) =>
+        SettingsChanged?.Invoke(settings => settings with
+        {
+            TaskbarShowValues = sender != IconsPreset,
+            Indicators = sender == IconsPreset ? settings.Indicators :
+                settings.Indicators with { FontSize = sender == LargePreset ? 17 : 13 }
+        });
 
     public void Open(Point cursor, PanelView view = PanelView.Devices)
     {
@@ -305,8 +367,9 @@ internal partial class TrayPanel : Window
         // Move the hidden HWND first so WPF measures the panel at this monitor's DPI.
         MoveWindow(handle, area.Left + 8, area.Top + 8);
         double scale = Math.Max(1, GetDpiForWindow(handle)) / 96.0;
-        MaxHeight = Math.Min(600, Math.Max(1, area.Height / scale - 24));
-        MaxWidth = Math.Max(1, area.Width / scale - 24);
+        var bounds = PanelBounds(area, scale);
+        MaxHeight = bounds.Height;
+        MaxWidth = bounds.Width;
         double width = Math.Min(Width, MaxWidth);
         var body = (FrameworkElement)Content;
         body.Measure(new Size(width, MaxHeight));
@@ -345,6 +408,8 @@ internal partial class TrayPanel : Window
 
     private void SelectView(PanelView view)
     {
+        RefreshStatus.Visibility = RefreshStatus.Text.Length > 0 && (refreshing || view is PanelView.Devices or PanelView.Diagnostics)
+            ? Visibility.Visible : Visibility.Collapsed;
         if (view != PanelView.Settings)
             MoveIndicatorsCancelled?.Invoke();
         SettingsView.Visibility = view == PanelView.Settings ? Visibility.Visible : Visibility.Collapsed;
@@ -451,6 +516,8 @@ internal partial class TrayPanel : Window
         refreshing = false;
         RefreshButton.IsEnabled = RefreshList.IsEnabled = true;
         RefreshStatus.Text = $"Ручное обновление · {refreshRequestedAt?.ToLocalTime():HH:mm:ss}";
+        if (success && DeviceView.Visibility != Visibility.Visible && DiagnosticView.Visibility != Visibility.Visible)
+            RefreshStatus.Visibility = Visibility.Collapsed;
         if (!success)
         {
             refreshRequestedAt = null;
@@ -531,14 +598,23 @@ internal partial class TrayPanel : Window
     {
         var option = (CheckBox)sender;
         string id = (string)option.Tag;
-        SettingsChanged?.Invoke(settings => settings with
-        {
-            TaskbarHiddenDevices = option.IsChecked == true
-                ? settings.TaskbarHiddenDevices.Where(hidden => !string.Equals(hidden, id, StringComparison.OrdinalIgnoreCase)).ToArray()
-                : [..settings.TaskbarHiddenDevices, id]
-        });
+        SetStripVisibility(id, option.IsChecked == true);
         option.GetBindingExpression(CheckBox.IsCheckedProperty)?.UpdateTarget();
     }
+
+    private void ToggleStrip(object sender, RoutedEventArgs args)
+    {
+        string id = (string)((Button)sender).Tag;
+        SetStripVisibility(id, !currentSettings.IsTaskbarDeviceEnabled(id));
+    }
+
+    private void SetStripVisibility(string id, bool visible) =>
+        SettingsChanged?.Invoke(settings => settings with
+        {
+            TaskbarHiddenDevices = visible
+                ? settings.TaskbarHiddenDevices.Where(hidden => !string.Equals(hidden, id, StringComparison.OrdinalIgnoreCase)).ToArray()
+                : [.. settings.TaskbarHiddenDevices, id]
+        });
 
     private void IndicatorSizeChanged(object sender, RoutedPropertyChangedEventArgs<double> args)
     {

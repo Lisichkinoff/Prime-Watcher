@@ -2,19 +2,25 @@
 
 Prime Watcher monitors the battery levels of wireless peripherals on Windows. Battery indicators sit next to the system tray on the primary taskbar. Click the tray icon to open the device list. Right-click the tray icon for settings, updates, and exit. Pin a device to prioritize it on the taskbar and show its charge in the tray icon.
 
+## Tray panel
+
+Open **Settings → General → Panel theme** to choose Dark, Light or Follow Windows. The default stays dark for existing installations. Windows high contrast takes precedence. The panel and tray menu follow the app theme. The strip preview follows the actual taskbar background.
+
+The pinned device leads its group. Other cards keep their order across scans. Hover over a shortened name to see the full device name. On multi-battery headsets, each earbud and the case have separate labels. If one stops reporting, its saved reading shows its own age. The **⋯** menu has two independent actions. **Hide from list** moves the card to Hidden and **Remove from strip** changes taskbar visibility. Neither action mutes alerts.
+
 ## Battery indicators
 
-The taskbar indicators use the available space to the left of the tray. They dock inside the taskbar when possible so that opening Start or Search keeps them in place. Select a monitor in **Settings → Battery indicators → Monitor**. When a secondary monitor has no available space next to its clock, the strip appears near the lower-right corner of its desktop. If you disconnect the selected monitor, the strip moves to the primary display and returns when the selected monitor is available again.
+The taskbar indicators use the available space to the left of the tray. They dock inside the taskbar when possible so that opening Start or Search keeps them in place. Select a monitor in **Settings → Strip → Monitor**. When a secondary monitor has no available space next to its clock, the strip appears near the lower-right corner of its desktop. If you disconnect the selected monitor, the strip moves to the primary display and returns when the selected monitor is available again.
 
 **Show over full-screen apps** keeps the strip above full-screen desktop windows, including borderless games. Turn it off to hide the strip on the display occupied by a full-screen app. Choose which devices or device types to show, whether to display readings beside icons, and whether to show one device per type. The preview in **Settings** updates as you change these options.
 
-Select **Settings → Move strip** and drag the indicators to a new position. Releasing the strip saves its location and restores click-through, so apps beneath it receive mouse input. **Settings → Return to clock** restores the default position on the selected display.
+Select **Settings → Strip → Move strip** and drag the indicators to a new position. Releasing the strip saves its location and restores click-through, so apps beneath it receive mouse input. **Settings → Strip → Return to clock** restores the default position on the selected display.
 
-**Settings → Indicator appearance** adjusts icon size, text size and spacing. The preview updates immediately. Change the colours for low, medium, high and charging states separately or disable the palette to keep the original low-charge warning. The per-device or global low threshold takes priority. Above that threshold, readings up to 50% are medium and the rest are high. A lightning bolt marks active charging. Saved readings are muted.
+**Settings → Strip** adjusts icon size, text size and spacing. Choose **Icons only**, **Icons and charge** or **Large text** to change the value display while keeping custom colours, opacity, icon size and spacing. The live preview stays visible as you scroll through the strip or device selection settings. Change the colours for low, medium, high and charging states separately or disable the palette to keep the original low-charge warning. The per-device or global low threshold takes priority. Above that threshold, readings up to 50% are medium and the rest are high. A lightning bolt marks active charging. Saved readings are muted.
 
 The transparency slider adjusts the whole taskbar indicator, including the icon, value and charging symbol, from fully visible (0%) to hidden (100%). Hover over a device to reveal it, including in icons-only mode. At or below its low threshold, the indicator remains fully visible regardless of the warning colour. High contrast also keeps indicators visible.
 
-Use the up and down arrows in **Settings → Devices on the battery strip** to set the order. The strip gives earlier devices priority when space is limited. **Reset order** restores automatic ordering.
+Use the up and down arrows in **Settings → Selection → Device order** to set the order. The strip gives earlier devices priority when space is limited. **Reset order** restores automatic ordering.
 
 Prime Watcher saves the last battery reading and its timestamp for recognized devices with a stable identifier. The device list shows saved readings after a restart and replaces them when fresh data arrives. The taskbar can still show the last reading for a sleeping wireless mouse or keyboard in a muted color. A dash indicates that a battery reading is unavailable. Controllers that report a battery level display bars. For devices that report charging status, the panel shows when charging is in progress or complete.
 
@@ -26,13 +32,13 @@ Use **Unpin** in the tray menu even when the pinned device is unavailable. For a
 
 ## Notifications
 
-**Settings → Notifications** has a master switch for all notifications, including update notices. Alerts are enabled by default and kept quiet while a foreground app is full-screen. After leaving full-screen mode, battery alerts are rechecked against current readings. Turning off notifications does not disable background updates.
+**Settings → General → Notifications** has a master switch for all notifications, including update notices. Alerts are enabled by default and kept quiet while a foreground app is full-screen. After leaving full-screen mode, battery alerts are rechecked against current readings. Turning off notifications does not disable background updates.
 
 Use **⋯ → Configure** to mute an individual device, select the usual low threshold or warnings at 20%, 10% and 5%, enable a one-hour runtime warning, or choose a charging target of 80%, 90% or 100%. The default is the low threshold and a full-charge alert. Click a Windows battery notification and select the device to open its reminder controls. Low-battery and runtime warnings can be snoozed for one hour in the running app. Muting a device persists across restarts. XInput slots lack stable identities and use the global settings.
 
 ## History
 
-**History** shows 24 hours, 7, 30 or 90 days of local measurements. The app retains existing data and collects longer history over time. Each battery has a chart with green charging marks, gaps for missing readings and a dashed projection when a runtime estimate is available. Hover for a reading, use Ctrl + mouse wheel to zoom and double-click to reset. CSV export includes all batteries for the selected device and period, with separate lower and upper bounds for approximate readings.
+**History** shows 24 hours, 7, 30 or 90 days of local measurements. The app retains existing data and collects longer history over time. Each battery has a chart with green charging marks, gaps for missing readings and a dashed projection when a runtime estimate is available. Select a battery or view all parts. Each chart shows the last measurement and either the runtime estimate or a reason it is unavailable. Use the + and − buttons or Ctrl + mouse wheel to zoom. **Latest reading** brings the last point into view. **Reset zoom** or a double-click restores the whole period. Other devices can refresh without resetting the selected battery, zoom or scroll position. CSV export includes all batteries for the selected device and period, with separate lower and upper bounds for approximate readings.
 
 Statistics cover the selected period. Discharge rate and projected full-battery runtime require at least 30 observed minutes and two drops totalling three percentage points. Gaps, charging and coarse levels are excluded. Observed time since charging, full-charge timestamps and charging sessions depend on reported measurements. Only sessions with both boundaries observed without gaps count towards mean charge duration.
 
@@ -54,7 +60,7 @@ The **Diagnostics** tab shows the source, last measurement and counters for the 
 
 Download `PrimeWatcher-Setup.exe` from the [latest GitHub release](https://github.com/Lisichkinoff/Prime-Watcher/releases/latest). The x64 installer supports Windows 11 and Windows 10 LTSC 2021. It includes .NET and installs for the current user. Launching at sign-in can be disabled in settings. On first launch, Prime Watcher shows how to move its icon from the tray overflow menu to the area next to the clock.
 
-After installation, Prime Watcher checks for stable releases at startup and once a day. It downloads updates in the background and retries after an hour if a check or download fails. **Settings → Updates** shows the installed version, download progress, and a short summary of changes when the update includes release notes. Downloaded updates apply the next time Prime Watcher starts. Select **Restart now** to apply one immediately. Device preferences and the last battery readings are stored in `%LOCALAPPDATA%\PrimeWatcherSettings`.
+After installation, Prime Watcher checks for stable releases at startup and once a day. It downloads updates in the background and retries after an hour if a check or download fails. **Settings → General → Updates** shows the installed version, download progress, and a short summary of changes when the update includes release notes. Downloaded updates apply the next time Prime Watcher starts. Select **Restart now** to apply one immediately. Device preferences and the last battery readings are stored in `%LOCALAPPDATA%\PrimeWatcherSettings`.
 
 If a history file cannot be read at startup, Prime Watcher stores new measurements in a separate `.pending` file when possible and merges them after access returns. A `.bak` file holds the previous version after replacement. The app preserves malformed JSON in a separate `.corrupt` file and tries to load the backup. While settings are unreadable, changes to preferences and sign-in startup are suspended.
 
@@ -87,7 +93,7 @@ For wireless mice, Prime Watcher compares pointer positions at successive batter
 
 DualSense and DualSense Edge report partial charge in 10-point ranges over USB and enhanced Bluetooth HID. Level 7 appears as **70–79%** on the strip, in the device list, in the tray tooltip and in diagnostics. The tray icon uses a fill gauge, the chart shows a band and the low-charge threshold uses the lower bound. A full-charge report gives **100%**. A percentage supplied by Windows or Bluetooth is retained if it agrees with the current HID range or no HID report is available. [PlayStation HID driver](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c)
 
-Enhanced Bluetooth HID reports can affect games that use Windows DirectInput until the controller is turned off. **Settings → Controllers → DualSense compatibility mode** stops Prime Watcher from enabling the enhanced reports. Bluetooth battery levels are still available when Windows supplies them or the controller already sends enhanced reports. Power-cycle the controller to clear an existing enhanced-report session. [SDL enhanced reports documentation](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)
+Enhanced Bluetooth HID reports can affect games that use Windows DirectInput until the controller is turned off. **Settings → General → Controllers → DualSense compatibility mode** stops Prime Watcher from enabling the enhanced reports. Bluetooth battery levels are still available when Windows supplies them or the controller already sends enhanced reports. Power-cycle the controller to clear an existing enhanced-report session. [SDL enhanced reports documentation](https://wiki.libsdl.org/SDL3/SDL_HINT_JOYSTICK_ENHANCED_REPORTS)
 
 Protocol references include [Bluetooth Battery Service](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAS_v1.1/out/en/index-en.html), [Windows charging state](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-chargingstate), [Logitech HID++](https://github.com/Logitech/cpg-docs/tree/master/hidpp20), [ASUS ROG Delta II HID battery reports](https://github.com/dvalfrid/rigstats/blob/main/docs/control-architecture.md#battery), [HyperX USB reports](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#hyperx-cloud-iii-s-wireless), [VGN USB reports](https://github.com/wushuai0802/myfinder-device-battery/issues/592), [VIA battery reports on the 36B0:3002 receiver](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#urx-core75-24-ghz), and [XInput battery information](https://learn.microsoft.com/en-us/windows/win32/api/xinput/ns-xinput-xinput_battery_information).
 
@@ -98,15 +104,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.0.18
+./scripts/package.ps1 -Version 1.1.0
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.0.18/`. Put up to three short bullets in `release-notes/1.0.18.md` for the in-app update summary. Add `release-notes/1.0.18.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.18` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.1.0/`. Put up to three short bullets in `release-notes/1.1.0.md` for the in-app update summary. Add `release-notes/1.1.0.en.md` for the English GitHub release description. Pushing a version tag such as `v1.1.0` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.0.18\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.1.0\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

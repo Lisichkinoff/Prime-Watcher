@@ -13,7 +13,7 @@ internal sealed class BatteryChart : FrameworkElement
     private readonly IReadOnlyList<BatteryTimelinePoint> points;
     private readonly DateTimeOffset from, to;
     private readonly bool percentages;
-    private readonly TimeSpan? forecast;
+    private TimeSpan? forecast;
     private DateTimeOffset viewStart, viewEnd;
     internal event Action<string?>? HoverChanged;
 
@@ -28,6 +28,14 @@ internal sealed class BatteryChart : FrameworkElement
     }
 
     internal (DateTimeOffset Start, DateTimeOffset End) View => (viewStart, viewEnd);
+
+    internal void UpdateForecast(TimeSpan? value)
+    {
+        if (forecast == value)
+            return;
+        forecast = value;
+        InvalidateVisual();
+    }
 
     internal void RestoreZoom(BatteryChart previous)
     {
@@ -71,16 +79,37 @@ internal sealed class BatteryChart : FrameworkElement
         InvalidateVisual();
     }
 
+    internal void ResetZoom()
+    {
+        viewStart = from;
+        viewEnd = to;
+        HoverChanged?.Invoke(null);
+        InvalidateVisual();
+    }
+
+    internal void GoToLatest()
+    {
+        var point = points.LastOrDefault(p => Value(p, percentages).HasValue);
+        if (point is null)
+            return;
+        var span = viewEnd - viewStart;
+        if (span == to - from && span > TimeSpan.FromHours(2))
+            span = TimeSpan.FromHours(2);
+        viewEnd = point.At + span * 0.05;
+        if (viewEnd > to)
+            viewEnd = to;
+        if (viewEnd - span < from)
+            viewEnd = from + span;
+        viewStart = viewEnd - span;
+        HoverChanged?.Invoke(null);
+        InvalidateVisual();
+    }
+
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
         if (e.ClickCount == 2)
-        {
-            viewStart = from;
-            viewEnd = to;
-            HoverChanged?.Invoke(null);
-            InvalidateVisual();
-        }
+            ResetZoom();
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -151,10 +180,10 @@ internal sealed class BatteryChart : FrameworkElement
 
         bool highContrast = SystemParameters.HighContrast;
         drawing.DrawRectangle(highContrast ? SystemColors.WindowBrush : Brushes.Transparent, null, new Rect(RenderSize));
-        Brush labels = highContrast ? SystemColors.WindowTextBrush : new SolidColorBrush(Color.FromRgb(0xB4, 0xB1, 0xC6));
-        Brush grid = highContrast ? SystemColors.GrayTextBrush : new SolidColorBrush(Color.FromRgb(0x45, 0x46, 0x58));
-        Brush charge = highContrast ? SystemColors.HighlightBrush : new SolidColorBrush(Color.FromRgb(0x82, 0xE4, 0xAA));
-        Brush line = highContrast ? SystemColors.WindowTextBrush : new SolidColorBrush(Color.FromRgb(0xC4, 0xB4, 0xFF));
+        Brush labels = TryFindResource("Muted") as Brush ?? SystemColors.WindowTextBrush;
+        Brush grid = TryFindResource("PanelLine") as Brush ?? SystemColors.GrayTextBrush;
+        Brush charge = TryFindResource("Charging") as Brush ?? SystemColors.HighlightBrush;
+        Brush line = TryFindResource("Accent") as Brush ?? SystemColors.WindowTextBrush;
         var gridPen = new Pen(grid, 1);
         var chargePen = new Pen(charge, 2);
         var linePen = new Pen(line, 2);

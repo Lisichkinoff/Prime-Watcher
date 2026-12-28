@@ -9,21 +9,71 @@ namespace PrimeWatcher;
 
 internal partial class TrayPanel
 {
-    private sealed record Row(string Id, string Name, string ShortCharge, string? ExtraCharge, int? Level,
+    private readonly Dictionary<string, int> cardOrder = new(StringComparer.OrdinalIgnoreCase);
+    private int nextCardIndex;
+    private sealed record PartRow(string Label, string Value, string Status, Brush Brush)
+    {
+        public bool HasStatus => Status.Length > 0;
+    }
+
+    private sealed record Row(string Id, string Name, string ShortCharge, PartRow[] Parts, int? Level,
         string Detail, string? Forecast, DeviceKind Kind, bool IsPinned, bool CanConfigure, Brush ChargeBrush,
-        bool Connected, bool Hidden, bool WithoutReading, bool CanRetry, bool NeedsProfile)
+        bool Connected, bool Hidden, bool WithoutReading, bool CanRetry, bool NeedsProfile, bool OnStrip)
     {
         public Geometry Glyph => TaskbarIndicators.DeviceGlyph(Kind);
         public bool HasForecast => Forecast is not null;
         public bool HasBar => Level.HasValue;
         public int Percent => Level ?? 0;
-        public bool HasExtra => ExtraCharge is not null;
+        public bool HasParts => Parts.Length > 0;
         public string PinLabel => IsPinned ? "Открепить" : CanConfigure ? "Закрепить" : "Закрепить до отключения";
         public string PinDescription => $"{PinLabel} {Name} в трее";
-        public string HideLabel => Hidden ? "Показать" : "Скрыть";
+        public string HideLabel => Hidden ? "Вернуть в список" : "Скрыть из списка";
+        public string StripLabel => OnStrip ? "Убрать с полосы" : "Вернуть на полосу";
         public string MenuLabel => $"Действия · {Name}";
-        public string HistoryLabel => $"{Name} · {ShortCharge} {ExtraCharge} · {Detail} · {Forecast}";
+        public string HistoryLabel => string.Join(" · ", new[] { Name, ShortCharge, Detail, Forecast }
+            .Concat(Parts.Select(p => $"{p.Label} {p.Value} {p.Status}")).Where(t => !string.IsNullOrEmpty(t)));
         public string HistoryTip => CanConfigure ? "Открыть историю заряда" : "История недоступна без постоянного идентификатора";
+    }
+
+    private static string Age(DateTimeOffset now, DateTimeOffset time)
+    {
+        var elapsed = now - time;
+        return elapsed.TotalMinutes < 1 ? "только что"
+            : elapsed.TotalHours < 1 ? $"{(int)elapsed.TotalMinutes} мин назад"
+            : elapsed.TotalDays < 1 ? $"{(int)elapsed.TotalHours} ч назад" : time.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
+    }
+
+    private PartRow[] PartsFor(DeviceState state, AppSettings settings, DateTimeOffset now)
+    {
+        if (state.DisplayReadings.Count <= 1 && state.LastReadings.Count <= 1
+            && state.DisplayReadings.FirstOrDefault()?.Label is null or "" or "Основной"
+            && state.LastReadings.FirstOrDefault()?.Label is null or "" or "Основной")
+            return [];
+        var live = BatteryReading.Number(state.HasCurrentReading ? state.Device.Readings : [])
+            .Where(r => r.HasLevel || r.Charging != ChargingState.Unknown).ToArray();
+        var parts = live.Concat(state.LastReadings.Where(saved => !live.Any(r =>
+            r.Label == saved.Label && r.Ordinal == saved.Ordinal))).ToArray();
+        int threshold = settings.LowChargeFor(state.Device);
+        return parts.OrderBy(r => r.Label switch { "Левый" => 0, "Правый" => 1, "Кейс" => 2, _ => 3 })
+            .ThenBy(r => r.Ordinal).Select(r =>
+            {
+                var name = r.Label.Length == 0 ? "Батарея" : r.Label;
+                if (parts.Count(p => p.Label == r.Label) > 1)
+                    name += $" {r.Ordinal}";
+                bool saved = !live.Contains(r) || !r.IsFresh(now)
+                    || !refreshing && r.ObservedAt < refreshRequestedAt;
+                bool charging = r.Charging == ChargingState.Charging;
+                string status = r.Checking ? "Перепроверяем"
+                    : saved && r.ObservedAt is { } time ? $"Последний замер · {Age(now, time)}"
+                    : saved ? "Последний замер" : charging ? "Заряжается"
+                    : r.Charging == ChargingState.Full ? "Заряжено"
+                    : r.Percent.HasValue && r.IsLow(threshold) ? "Низкий заряд" : "";
+                var color = settings.Indicators.ColorFor(r, charging, saved, threshold);
+                var brush = contrastPanel ? SystemColors.WindowTextBrush : saved ? (Brush)FindResource("Muted")
+                    : charging && !settings.Indicators.UseColors ? (Brush)FindResource("Charging")
+                    : color == IndicatorColor.Auto ? (Brush)FindResource("Accent") : IndicatorSwatch.Resolve(color, lightPanel);
+                return new PartRow(name, r.HasLevel ? r.Text : "—", status, brush);
+            }).ToArray();
     }
 
     private bool NoNewMeasurement(DeviceState state) => !refreshing && state.HasCurrentReading
@@ -60,20 +110,20 @@ internal partial class TrayPanel
     private Row MakeRow(DeviceState state, AppSettings settings, IReadOnlyList<BatteryTimelineSeries> timeline, DateTimeOffset now)
     {
         var device = state.Device;
-        var reading = state.DisplayReadings.Count == 1 ? state.DisplayReadings[0] : null;
-        bool compact = reading is { Percent: not null, Label.Length: 0 };
+        var parts = PartsFor(state, settings, now);
+        var reading = parts.Length == 0 ? state.PrimaryReading : null;
         string result = RefreshResult(state);
-        string detail = state.Connected && result.Length > 0 ? device.Transport : state.Detail;
-        if ((state.IsLastReading || state.Filtered || NoNewMeasurement(state)) && state.ObservedAt is { } time)
-        {
-            var elapsed = now - time;
-            string age = elapsed.TotalMinutes < 1 ? "только что"
-                : elapsed.TotalHours < 1 ? $"{(int)elapsed.TotalMinutes} мин назад"
-                : elapsed.TotalDays < 1 ? $"{(int)elapsed.TotalHours} ч назад" : time.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
-            detail = $"{(state.Connected ? device.Transport : "Отключено")} · Последний замер {age}";
-        }
-        else if (compact && reading!.Charging != ChargingState.Unknown)
-            detail = device.Transport + (state.IsCharging ? " · Заряжается" : " · Заряжено");
+        string detail = state.Connected ? device.Transport : "Отключено";
+        if (parts.Length == 0 && (state.IsLastReading || state.Filtered || NoNewMeasurement(state)) && state.ObservedAt is { } time)
+            detail += $" · Последний замер {Age(now, time)}";
+        else if (reading?.Charging == ChargingState.Charging)
+            detail = "Заряжается · " + detail;
+        else if (reading?.Charging == ChargingState.Full)
+            detail = "Заряжено · " + detail;
+        else if (reading?.Percent is not null && reading.IsLow(settings.LowChargeFor(device)))
+            detail = "Низкий заряд · " + detail;
+        if (reading?.IsTenPercentRange == true)
+            detail += " · Приблизительно";
         if (result.Length > 0)
             detail += (state.IsLastReading || state.WithoutReading ? "\n" : " · ") + result;
         bool needsProfile = state.Connected && !state.HasCurrentReading && device.ProbeResult == "NoReceiverProtocol";
@@ -82,17 +132,24 @@ internal partial class TrayPanel
             || device.ProbeResult is null && device.Receiver == ReceiverStatus.ReceiverOnly))
             detail += ". Разбудите устройство.";
         bool pinned = string.Equals(device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
-        return new Row(device.Id, settings.DeviceName(device), compact ? (state.IsCharging ? "⚡ " : "") + reading!.Text : "",
-            compact || state.WithoutReading ? null : state.Charge, reading?.Minimum, detail + (pinned ? " · В трее" : ""),
-            BatteryForecast.ForDevice(state, timeline, now), device.Kind, pinned, device.HasStableIdentity,
+        var forecast = BatteryForecast.ForDevice(state, timeline, now);
+        return new Row(device.Id, settings.DeviceName(device), reading?.HasLevel == true ? reading.Text : "",
+            parts, reading?.IsTenPercentRange == true ? null : reading?.Percent, detail + (pinned ? " · В трее" : ""),
+            forecast == BatteryForecast.Learning ? null : forecast, device.Kind, pinned, device.HasStableIdentity,
             ChargeBrush(state, settings), state.Connected, settings.PerDevice.GetValueOrDefault(device.Id)?.Hidden == true,
-            state.WithoutReading, retry, needsProfile);
+            state.WithoutReading, retry, needsProfile, settings.IsTaskbarDeviceEnabled(device.Id));
     }
 
     private static void SetRows(ItemsControl list, IEnumerable<Row> items, Expander? section = null, string? title = null)
     {
         var rows = items.ToArray();
-        if (list.ItemsSource is not Row[] current || !current.SequenceEqual(rows))
+        if (list.ItemsSource is Row[] current)
+        {
+            for (int i = 0; i < Math.Min(rows.Length, current.Length); i++)
+                if (rows[i].Parts.Length > 0 && rows[i].Parts.SequenceEqual(current[i].Parts))
+                    rows[i] = rows[i] with { Parts = current[i].Parts };
+        }
+        if (list.ItemsSource is not Row[] previous || !previous.SequenceEqual(rows))
             list.ItemsSource = rows;
         if (section is null)
             return;

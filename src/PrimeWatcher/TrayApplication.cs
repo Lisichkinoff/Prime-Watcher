@@ -52,13 +52,8 @@ internal sealed class TrayApplication : IDisposable
         // Generated tooltips and scroll bars in system templates look up application resources.
         foreach (var type in new[] { typeof(System.Windows.Controls.ToolTip), typeof(System.Windows.Controls.Primitives.ScrollBar) })
             application.Resources[type] = panel.FindResource(type);
-        if (!SystemParameters.HighContrast)
-        {
-            menu.ShowImageMargin = false;
-            menu.BackColor = TrayMenuColors.Surface;
-            menu.ForeColor = Color.FromArgb(0xF2, 0xEF, 0xFA);
-            menu.Renderer = new Forms.ToolStripProfessionalRenderer(new TrayMenuColors());
-        }
+        menu.ShowImageMargin = false;
+        menu.Opening += (_, _) => ApplyMenuPalette();
         menu.Items.Add("Открыть Prime Watcher", null, (_, _) => OpenPanel());
         unpin = new Forms.ToolStripMenuItem("Снять закрепление", null, (_, _) =>
             ChangeSettings(settings with { PinnedDevice = null }));
@@ -235,6 +230,7 @@ internal sealed class TrayApplication : IDisposable
         HwndSource.FromHwnd(new WindowInteropHelper(panel).EnsureHandle()).AddHook(OnWindowMessage);
         monitor.Start();
         SystemEvents.PowerModeChanged += PowerModeChanged;
+        SystemEvents.UserPreferenceChanged += PreferenceChanged;
 
         application.Dispatcher.BeginInvoke(() =>
         {
@@ -255,15 +251,36 @@ internal sealed class TrayApplication : IDisposable
         });
     }
 
-    private sealed class TrayMenuColors : Forms.ProfessionalColorTable
+    private void PreferenceChanged(object sender, UserPreferenceChangedEventArgs args) =>
+        application.Dispatcher.BeginInvoke(() =>
+        {
+            if (disposed)
+                return;
+            panel.ApplyTheme(settings.Theme, force: true);
+            Render();
+        });
+
+    private void ApplyMenuPalette()
     {
-        internal static readonly Color Surface = Color.FromArgb(0x29, 0x2B, 0x38);
-        public override Color ToolStripDropDownBackground => Surface;
-        public override Color MenuBorder => Color.FromArgb(0x62, 0x60, 0x78);
-        public override Color MenuItemSelected => Color.FromArgb(0x49, 0x43, 0x5D);
+        Color Lookup(string key)
+        {
+            var color = ((System.Windows.Media.SolidColorBrush)panel.FindResource(key)).Color;
+            return Color.FromArgb(color.R, color.G, color.B);
+        }
+        menu.BackColor = Lookup("PanelFill");
+        menu.ForeColor = Lookup("Ink");
+        menu.Renderer = SystemParameters.HighContrast ? new Forms.ToolStripSystemRenderer()
+            : new Forms.ToolStripProfessionalRenderer(new TrayMenuColors(menu.BackColor, Lookup("Outline"), Lookup("Highlight")));
+    }
+
+    private sealed class TrayMenuColors(Color surface, Color border, Color highlight) : Forms.ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => surface;
+        public override Color MenuBorder => border;
+        public override Color MenuItemSelected => highlight;
         public override Color MenuItemBorder => MenuItemSelected;
         public override Color SeparatorDark => MenuBorder;
-        public override Color SeparatorLight => Surface;
+        public override Color SeparatorLight => surface;
     }
 
     private void OpenPanel(PanelView view = PanelView.Devices) => panel.Open(Forms.Cursor.Position, view);
@@ -484,6 +501,7 @@ internal sealed class TrayApplication : IDisposable
     {
         disposed = true;
         SystemEvents.PowerModeChanged -= PowerModeChanged;
+        SystemEvents.UserPreferenceChanged -= PreferenceChanged;
         updateTimer.Stop();
         monitor.Dispose();
         tray.Dispose();
