@@ -139,7 +139,12 @@ internal sealed class TrayApplication : IDisposable
         panel.RestartRequested += ApplyUpdate;
         panel.DiagnosticsRefreshRequested += monitor.RequestManualRefresh;
         panel.SnoozeRequested += id => alerts.Snooze(id, DateTimeOffset.UtcNow);
-        monitor.Changed += (snapshot, usb, recorded) => application.Dispatcher.BeginInvoke(() =>
+        monitor.ManualRefreshFailed += () => application.Dispatcher.BeginInvoke(() =>
+        {
+            if (!disposed)
+                panel.FinishRefresh(false);
+        });
+        monitor.Changed += (snapshot, usb, recorded, manual) => application.Dispatcher.BeginInvoke(() =>
         {
             if (disposed || application.Dispatcher.HasShutdownStarted)
                 return;
@@ -147,6 +152,8 @@ internal sealed class TrayApplication : IDisposable
             usbInterfaces = usb;
             timeline = recorded;
             scanned = true;
+            if (manual)
+                panel.FinishRefresh(true);
             if (!settingsLoaded)
                 LoadSettings();
             settings = settings.ForConnections(devices);

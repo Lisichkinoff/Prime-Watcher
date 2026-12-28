@@ -31,14 +31,14 @@ internal static class ReceiverBatteries
         [0xC52B, 0xC532, 0xC534, 0xC539, 0xC53A, 0xC53D, 0xC53F, 0xC541, 0xC545, 0xC547, 0xC548, 0xC54D];
     private static readonly Receiver[] Receivers =
     [
-        new("HyperX", 0x01C0, 1, 0x03F0, [0x02CC, 0x06BE], ReadHyperXAsync),
-        new("HyperX Cloud III", 0xFF13, 1, 0x03F0, [0x05B7, 0x0C9D, 0x0FCC], ReadCloudIIIAsync),
-        new("ASUS ROG Delta II", 0xFF00, null, 0x0B05, [0x1AFA], ReadAsusDeltaIIAsync),
+        new("HyperX", 0x01C0, 1, 0x03F0, [0x02CC, 0x06BE], ReadHyperXAsync, "HyperX Cloud III S Wireless", DeviceKind.Headset),
+        new("HyperX Cloud III", 0xFF13, 1, 0x03F0, [0x05B7, 0x0C9D, 0x0FCC], ReadCloudIIIAsync, "HyperX Cloud III Wireless", DeviceKind.Headset),
+        new("ASUS ROG Delta II", 0xFF00, null, 0x0B05, [0x1AFA], ReadAsusDeltaIIAsync, "ASUS ROG Delta II", DeviceKind.Headset),
         new("CompX", 0xFF02, 2, 0x3554, [0xF506],
-            (path, id, cancellation) => ReadVgnAsync(path, id, wired: true, cancellation)),
+            (path, id, cancellation) => ReadVgnAsync(path, id, wired: true, cancellation), "VGN Dragonfly F1", DeviceKind.Mouse, Wired: true),
         new("CompX", 0xFF02, 2, 0x3554, [0xF503],
-            (path, id, cancellation) => ReadVgnAsync(path, id, wired: false, cancellation)),
-        new("VIA", 0xFF60, 0x61, 0x36B0, [0x3002], ReadViaKeyboardAsync),
+            (path, id, cancellation) => ReadVgnAsync(path, id, wired: false, cancellation), "VGN 2.4G Mouse", DeviceKind.Mouse),
+        new("VIA", 0xFF60, 0x61, 0x36B0, [0x3002], ReadViaKeyboardAsync, "Клавиатура 2,4 ГГц", DeviceKind.Keyboard),
         Sonix(0x36B0, 0x3035, "CIDOO QK61"),
         Sonix(0x36B0, 0x3122, "CIDOO QK104 Pro"),
         Sonix(0x342D, 0xE479, "EPOMAKER P75"),
@@ -77,6 +77,17 @@ internal static class ReceiverBatteries
         ProbeResult[] results = await Task.WhenAll(groups.Select(async group =>
         {
             var probes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
+            ProbeResult Result(Endpoint endpoint, DeviceSample[] samples)
+            {
+                var probe = probes[endpoint.Path];
+                return new ProbeResult(endpoint.Container, samples.Select(sample => sample with
+                {
+                    ProbePath = endpoint.Path,
+                    ProbeResult = probe.Result,
+                    CatalogModel = endpoint.G705 && sample.Kind == DeviceKind.Mouse ? "Logitech G705" : endpoint.Receiver.Model,
+                    BatterySource = sample.HasBatteryReading ? probe.Protocol : null
+                }).ToArray(), probes);
+            }
             foreach (var item in group)
             {
                 string protocol = item.Receiver.Protocol;
@@ -90,9 +101,8 @@ internal static class ReceiverBatteries
                         samples?.Any(sample => sample.HasBatteryReading) == true ? "ReadingReceived" : "NoReading");
                     if (item.G705)
                         samples = WithG705(group.Key, samples);
-                    if (samples is not null)
-                        return new ProbeResult(item.Container, samples.Select(sample =>
-                            sample.HasBatteryReading ? sample with { BatterySource = protocol } : sample).ToArray(), probes);
+                    if (samples is { Length: > 0 })
+                        return Result(item, samples);
                 }
                 catch (Exception ex) when (!cancellation.IsCancellationRequested)
                 {
@@ -104,9 +114,14 @@ internal static class ReceiverBatteries
                     });
                     Trace.WriteLine(ex);
                     if (item.G705)
-                        return new ProbeResult(item.Container, WithG705(group.Key, null), probes);
+                        return Result(item, WithG705(group.Key, null));
                 }
             }
+            // A dedicated receiver may remain enumerated after the peripheral stops replying.
+            // Keep its normal key so history survives. Never guess a shared receiver's slots.
+            var dedicated = group.FirstOrDefault(e => e.Receiver.Model is not null);
+            if (dedicated is not null)
+                return Result(dedicated, [dedicated.Receiver.WithoutReading(group.Key)]);
             return new ProbeResult(Guid.Empty, [], probes);
         }));
         var reportedProbes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
@@ -118,6 +133,13 @@ internal static class ReceiverBatteries
 
     internal static string? ProtocolForInterface(UsbHidInterface usb) =>
         Receivers.FirstOrDefault(receiver => receiver.Matches(usb))?.Protocol;
+
+    internal static string? CatalogModel(UsbHidInterface usb) => (usb.Vendor, usb.Product) switch
+    {
+        (0x36B0, 0x30CC) => "CIDOO QK75",
+        (0x046D, 0xC547) when IsG705(usb) => "Logitech G705",
+        _ => Receivers.FirstOrDefault(r => r.Vendor == usb.Vendor && r.Products.Contains(usb.Product))?.Model
+    };
 
     private static async Task<Endpoint[]> DiscoverAsync(Receiver receiver, ushort product, CancellationToken cancellation)
     {
@@ -131,11 +153,11 @@ internal static class ReceiverBatteries
         // The Cloud III and Cloud III S use different HID collections and commands.
         using var channel = HidChannel.Open(path, 62, allowFeature: true);
         if (channel is null || channel.InputLength != 62)
-            return null;
+            throw new ProbeException("OpenFailed");
         var level = await channel.ExchangeAsync([0x66, 0x89],
             (data, length) => CloudIIILevel(data.AsSpan(0, length)) != null, TimeSpan.FromMilliseconds(750), cancellation);
         if (level is null)
-            return null;
+            throw new ProbeException(channel.ReceivedReport ? "InvalidReport" : "NoResponse");
         var status = await ReadHeadsetChargingAsync(channel, [0x66, 0x8A],
             (data, length) => CloudIIIStatus(data.AsSpan(0, length)) != null, cancellation);
         var reading = HyperXBatteryReading(CloudIIILevel(level), CloudIIIStatus(status))!;
@@ -154,12 +176,14 @@ internal static class ReceiverBatteries
     {
         using var channel = HidChannel.Open(path, 64);
         if (channel is null)
-            return null;
+            throw new ProbeException("OpenFailed");
         byte[]? response = await channel.ExchangeAsync([0x0C, 0x02, 0x03, 0x01, 0x00, 0x06],
             (report, length) => length >= 7 && report[0] == 0x0C && report[5] == 0x06,
             TimeSpan.FromMilliseconds(750), cancellation);
         byte[]? status = await ReadHeadsetChargingAsync(channel, [0x0C, 0x02, 0x03, 0x01, 0x00, 0x48],
             (report, length) => length >= 7 && report[0] == 0x0C && report[5] == 0x48, cancellation);
+        if (response is null && status is null)
+            throw new ProbeException(channel.ReceivedReport ? "InvalidReport" : "NoResponse");
         return HyperXBatteryReading(response?[6], status?[6]) is { } reading
             ? [new($"windows:{id}:Headset", "HyperX Cloud III S Wireless", DeviceKind.Headset, "USB 2,4 ГГц",
                 [reading], Wireless: true)]
@@ -170,13 +194,15 @@ internal static class ReceiverBatteries
     {
         using var channel = HidChannel.Open(path, 64);
         if (channel is null)
-            return null;
+            throw new ProbeException("OpenFailed");
         // The ROG Delta II receiver echoes the power query and returns the percentage in byte 6.
         byte[]? response = await channel.ExchangeAsync([0xCC, 0x12, 0x07],
             (report, length) => length >= 7 && report[0] == 0xCC && report[1] == 0x12 && report[2] == 0x07,
             TimeSpan.FromMilliseconds(750), cancellation);
         byte[]? status = await ReadHeadsetChargingAsync(channel, [0xCC, 0x12, 0x08],
             (report, length) => length >= 6 && report[0] == 0xCC && report[1] == 0x12 && report[2] == 0x08, cancellation);
+        if (response is null && status is null)
+            throw new ProbeException(channel.ReceivedReport ? "InvalidReport" : "NoResponse");
         return AsusBatteryReading(response?[6], status?[5]) is { } reading
             ? [new($"windows:{id}:Headset", "ASUS ROG Delta II", DeviceKind.Headset, "USB 2,4 ГГц",
                 [reading], Wireless: true)]
@@ -252,7 +278,7 @@ internal static class ReceiverBatteries
 
     private static Receiver Sonix(ushort vendor, ushort product, string model) =>
         new("SONiX", 0xFF60, 0x61, vendor, [product],
-            (path, id, cancellation) => ReadSonixAsync(path, id, model, cancellation));
+            (path, id, cancellation) => ReadSonixAsync(path, id, model, cancellation), model, DeviceKind.Keyboard);
 
     internal static byte[] SonixQuery()
     {
@@ -274,10 +300,12 @@ internal static class ReceiverBatteries
     {
         using var channel = HidChannel.Open(path, 33);
         if (channel is null || channel.InputLength != 33)
-            return null;
+            throw new ProbeException("OpenFailed");
         var reply = await channel.ExchangeAsync(SonixQuery(),
             (data, length) => SonixLevel(data.AsSpan(0, length)) != null, TimeSpan.FromMilliseconds(750), cancellation);
-        return reply is null ? null : [new($"windows:{id}:Keyboard", model, DeviceKind.Keyboard,
+        if (reply is null)
+            throw new ProbeException(channel.ReceivedReport ? "InvalidReport" : "NoResponse");
+        return [new($"windows:{id}:Keyboard", model, DeviceKind.Keyboard,
             "USB 2,4 ГГц", [new("", SonixLevel(reply))], Wireless: true)];
     }
 
@@ -285,14 +313,15 @@ internal static class ReceiverBatteries
     {
         using var channel = HidChannel.Open(path, 33);
         if (channel is null)
-            return null;
+            throw new ProbeException("OpenFailed");
         // VIA custom get, channel 0, value 7. Windows adds a zero report ID.
         byte[]? response = await channel.ExchangeAsync([0, 0x08, 0, 7],
             (report, length) => length == 33 && report[0] == 0 && report[1] == 0x08
                 && report[2] == 0 && report[3] == 7 && report[4] <= 100,
             TimeSpan.FromMilliseconds(750), cancellation);
-        return response is null ? null
-            : [new($"windows:{id}:Keyboard", "Клавиатура 2,4 ГГц", DeviceKind.Keyboard, "USB 2,4 ГГц",
+        if (response is null)
+            throw new ProbeException(channel.ReceivedReport ? "InvalidReport" : "NoResponse");
+        return [new($"windows:{id}:Keyboard", "Клавиатура 2,4 ГГц", DeviceKind.Keyboard, "USB 2,4 ГГц",
                 [new("", response[4])], Wireless: true)];
     }
 
@@ -511,8 +540,13 @@ internal static class ReceiverBatteries
         instance.Contains("VID_36B0&PID_3002", StringComparison.OrdinalIgnoreCase);
 
     private sealed record Receiver(string Protocol, ushort Page, ushort? Usage, ushort Vendor, ushort[] Products,
-        Func<string, string, CancellationToken, Task<DeviceSample[]?>> Read)
+        Func<string, string, CancellationToken, Task<DeviceSample[]?>> Read,
+        string? Model = null, DeviceKind Kind = DeviceKind.Other, bool Wired = false)
     {
+        public DeviceSample WithoutReading(string id) =>
+            new($"windows:{id}:{Kind}", Model!, Kind, Wired ? "USB" : "USB 2,4 ГГц", [], Wireless: !Wired,
+                Receiver: Wired ? ReceiverStatus.None : ReceiverStatus.ReceiverOnly);
+
         public bool Matches(UsbHidInterface usb) => usb.Vendor == Vendor && Products.Contains(usb.Product)
             && usb.UsagePage == Page && (Usage == null || usb.Usage == Usage);
 

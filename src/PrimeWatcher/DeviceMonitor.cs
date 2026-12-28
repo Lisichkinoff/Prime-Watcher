@@ -15,11 +15,13 @@ internal sealed class DeviceMonitor : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private readonly SemaphoreSlim refresh = new(0, 1);
     private readonly WindowsDevices devices;
+    private readonly UsbSession usbSession = new();
     private volatile bool dualSenseCompatibility;
     private int manualRefresh;
 
     public event Action<IReadOnlyList<DeviceState>, IReadOnlyList<UsbInterfaceDiagnostic>,
-        IReadOnlyList<BatteryTimelineSeries>>? Changed;
+        IReadOnlyList<BatteryTimelineSeries>, bool>? Changed;
+    public event Action? ManualRefreshFailed;
     public bool StorageError => historyStore.WriteFailed || timeline.WriteFailed;
     public IReadOnlyList<DeviceState> SavedDevices { get; }
     public IReadOnlyList<BatteryTimelineSeries> SavedTimeline => timeline.Snapshot;
@@ -62,10 +64,10 @@ internal sealed class DeviceMonitor : IDisposable
             var previousPosition = System.Windows.Forms.Cursor.Position;
             while (!lifetime.IsCancellationRequested)
             {
+                bool manual = Interlocked.Exchange(ref manualRefresh, 0) != 0;
                 try
                 {
-                    var snapshot = await devices.ScanAsync(lifetime.Token, dualSenseCompatibility,
-                        Interlocked.Exchange(ref manualRefresh, 0) != 0);
+                    var snapshot = await devices.ScanAsync(lifetime.Token, dualSenseCompatibility, manual);
                     lifetime.Token.ThrowIfCancellationRequested();
                     var now = DateTimeOffset.UtcNow;
                     var position = System.Windows.Forms.Cursor.Position;
@@ -74,10 +76,13 @@ internal sealed class DeviceMonitor : IDisposable
                     previousPosition = position;
                     historyStore.Save(current);
                     timeline.Record(current.Where(state => state.Connected).Select(state => state.Device), now);
-                    Changed?.Invoke(current, snapshot.UsbInterfaces, timeline.Snapshot);
+                    var usb = usbSession.Update(snapshot.UsbInterfaces, current, now);
+                    Changed?.Invoke(current, usb, timeline.Snapshot, manual);
                 }
                 catch (Exception ex) when (!lifetime.IsCancellationRequested)
                 {
+                    if (manual)
+                        ManualRefreshFailed?.Invoke();
                     AppLog.Write("Опрос устройств", ex);
                 }
 

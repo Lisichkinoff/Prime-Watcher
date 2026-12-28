@@ -86,6 +86,9 @@ internal sealed record DeviceSample(string Id, string Name, DeviceKind Kind, str
     ReceiverStatus Receiver = ReceiverStatus.None)
 {
     public string? LogitechSlot { get; init; }
+    public string? CatalogModel { get; init; }
+    [JsonIgnore] public string? ProbePath { get; init; }
+    public string? ProbeResult { get; init; }
     public bool MissingName { get; init; }
     public string Charge => FormatCharge(Readings);
     public bool CanAppearOnTaskbar => Kind == DeviceKind.Gamepad || Wireless || Readings.Count > 0;
@@ -114,8 +117,11 @@ internal sealed record DeviceState(DeviceSample Device, bool Connected,
     IReadOnlyList<BatteryReading> LastReadings, DateTimeOffset? ObservedAt)
 {
     public bool HasCurrentReading => Connected && Device.HasBatteryReading;
+    public SessionCounters Session { get; init; } = new();
+    public bool Filtered { get; init; }
+    public bool WithoutReading => Connected && !HasCurrentReading && !IsLastReading;
     public bool ShowInPanel => Device.Kind != DeviceKind.Other && (HasCurrentReading || IsLastReading
-        || Connected && Device.Receiver != ReceiverStatus.None);
+        || Connected && (Device.Wireless || Device.CatalogModel is not null || Device.Receiver != ReceiverStatus.None));
     public bool Checking => Connected && Device.Readings.Any(r => r.Checking);
     public BatteryReading? PrimaryReading =>
         DisplayReadings.FirstOrDefault(value => value.Label is "" or "Основной" && value.Percent.HasValue)
@@ -197,6 +203,7 @@ internal sealed class DeviceHistory
             };
             present.Add(sample.Id);
             var current = filter.Apply(sample, previous, now, mouseStill);
+            bool filtered = current.Readings.Any(r => r.Checking) || sample.HasBatteryReading && !current.HasBatteryReading;
             if (!current.Wireless && previous is { Device.Wireless: true })
                 current = current with { Wireless = true };
             var saved = sample.HasStableIdentity
@@ -212,7 +219,14 @@ internal sealed class DeviceHistory
             }
             var observed = sample.HasStableIdentity ? saved.Max(r => r.ObservedAt)
                 : current.Readings.Where(r => r.HasLevel).Max(r => r.ObservedAt);
-            states[sample.Id] = new DeviceState(current, true, saved, observed);
+            var session = previous?.Session ?? new SessionCounters();
+            var accepted = current.Readings.Where(r => !r.Checking && (r.HasLevel || r.Charging != ChargingState.Unknown))
+                .Max(r => r.ObservedAt);
+            states[sample.Id] = new DeviceState(current, true, saved, observed)
+            {
+                Filtered = filtered,
+                Session = session.Record(sample.ProbeResult, accepted, filtered)
+            };
         }
 
         foreach (string id in states.Keys.Where(id => !present.Contains(id)).ToArray())

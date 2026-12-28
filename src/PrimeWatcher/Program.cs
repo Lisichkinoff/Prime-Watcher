@@ -51,7 +51,10 @@ internal static class Program
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             using var devices = new WindowsDevices(() => { });
             var scan = await devices.ScanAsync(cancellation.Token, AppSettings.ReadCompatibilityMode());
-            await File.WriteAllTextAsync(path, DeviceDiagnostics.Report(scan.Devices, scan.UsbInterfaces), cancellation.Token);
+            var now = DateTimeOffset.UtcNow;
+            var states = new DeviceHistory().Update(scan.Devices, now);
+            var usb = new UsbSession().Update(scan.UsbInterfaces, states, now);
+            await File.WriteAllTextAsync(path, DeviceDiagnostics.Report(states, usb), cancellation.Token);
             return 0;
         }
         catch (Exception ex)

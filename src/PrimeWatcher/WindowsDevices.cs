@@ -179,7 +179,8 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                     logitechReceivers.Contains(item.Container))))
                 continue;
             int receiverIndex = group.Key.Handled ? samples.FindIndex(sample => sample.Id == group.Key.Id
-                && sample.Receiver == ReceiverStatus.None
+                && (sample.Receiver == ReceiverStatus.None || sample.Receiver == ReceiverStatus.ReceiverOnly
+                    && sample.Transport != "Logitech LIGHTSPEED")
                 && (sample.Readings.Count == 0 || sample.Readings is [{ Charging: ChargingState.Unknown }])) : -1;
             if (group.Key.Handled && receiverIndex < 0)
                 continue;
@@ -191,7 +192,12 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 var receiver = samples[receiverIndex];
                 var (merged, mergedSource) = AddBatteryFallback(receiver.Readings, receiver.BatterySource,
                     battery, "Windows device property");
-                samples[receiverIndex] = receiver with { Readings = merged, BatterySource = mergedSource };
+                samples[receiverIndex] = receiver with
+                {
+                    Readings = merged,
+                    BatterySource = mergedSource,
+                    Receiver = merged.Count == 0 ? receiver.Receiver : ReceiverStatus.None
+                };
                 continue;
             }
 
@@ -212,7 +218,18 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 || group.Any(item => item.Wireless || LooksWireless(item.Name));
             string transport = bluetooth ? "Bluetooth" : chosen.DualSense is not null ? "USB"
                 : ReceiverBatteries.IsViaKeyboardReceiver(chosen.Instance) || IsRogDeltaII(name) ? "USB 2,4 ГГц" : "HID / Windows";
-            var sample = new DeviceSample(group.Key.Id, name, chosen.Kind, transport, readings, wireless, source);
+            bool qk75 = chosen.Kind == DeviceKind.Keyboard && group.Any(item =>
+                item.Instance.Contains("VID_36B0&PID_30CC", StringComparison.OrdinalIgnoreCase));
+            bool unsupportedUsb = !bluetooth && chosen.DualSense is null && !chosen.IsXInput && wireless
+                && chosen.Kind != DeviceKind.Other && readings.Count == 0 && chosen.Container != Guid.Empty
+                && allInterfaces.Any(item => item.Container == chosen.Container && item.Usb is not null)
+                && !allInterfaces.Any(item => item.Container == chosen.Container && item.Usb is { } hid
+                    && ReceiverBatteries.ProtocolForInterface(hid) is not null);
+            var sample = new DeviceSample(group.Key.Id, name, chosen.Kind, transport, readings, wireless, source)
+            {
+                CatalogModel = qk75 ? "CIDOO QK75" : chosen.DualSense?.Name,
+                ProbeResult = (qk75 || unsupportedUsb) && readings.Count == 0 ? "NoReceiverProtocol" : null
+            };
             if (chosen.IsXInput && xinput.Length > 0)
                 matchedControllers.Add(sample);
             else

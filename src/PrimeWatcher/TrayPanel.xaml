@@ -305,6 +305,12 @@
                             </DockPanel>
                         </Button>
                     </DockPanel>
+                    <Button Content="Повторить" Click="RefreshDiagnostics" FontSize="12" Margin="48,6,0,0"
+                            HorizontalAlignment="Left" ToolTip="Повторить опрос устройств"
+                            Visibility="{Binding CanRetry, Converter={StaticResource VisibleWhenTrue}}" />
+                    <Button Content="Открыть диагностику" Click="ShowDiagnostics" FontSize="12" Margin="48,6,0,0"
+                            HorizontalAlignment="Left"
+                            Visibility="{Binding NeedsProfile, Converter={StaticResource VisibleWhenTrue}}" />
                     <WrapPanel Margin="0,8,0,0" Visibility="{Binding IsChecked, ElementName=More, Converter={StaticResource VisibleWhenTrue}}">
                         <Button FontSize="12" Content="{Binding PinLabel}" Tag="{Binding Id}" Click="PinDevice"
                                 ToolTip="{Binding PinDescription}" Margin="0,0,5,0" />
@@ -330,7 +336,7 @@
                     <TextBlock Text="Prime Watcher" FontWeight="SemiBold" FontSize="20" VerticalAlignment="Center" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                <Button Width="32" Height="32" Padding="0" Margin="0,0,5,0" Click="RefreshDiagnostics"
+                <Button x:Name="RefreshButton" Width="32" Height="32" Padding="0" Margin="0,0,5,0" Click="RefreshDiagnostics"
                         Background="Transparent" ToolTip="Обновить показания" AutomationProperties.Name="Обновить показания"
                         FontFamily="Segoe MDL2 Assets" Content="&#xE72C;" />
                 <Button Width="32" Height="32" Padding="0"
@@ -354,6 +360,8 @@
                             Padding="4,6" Click="ShowSettings" />
                 </UniformGrid>
             </Border>
+            <TextBlock x:Name="RefreshStatus" DockPanel.Dock="Top" Visibility="Collapsed" TextWrapping="Wrap"
+                       Margin="0,0,0,8" FontSize="12" Foreground="{StaticResource Muted}" AutomationProperties.LiveSetting="Polite" />
             <Border x:Name="Guide" DockPanel.Dock="Top" Style="{StaticResource Card}"
                     Margin="0,0,0,10" Visibility="Collapsed">
                 <StackPanel>
@@ -423,6 +431,9 @@
                         <TextBlock x:Name="Empty" Text="Поиск подключённых устройств…" Margin="0,4,0,8"
                                    Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
                         <ItemsControl x:Name="Devices" ItemTemplate="{StaticResource DeviceCard}" />
+                        <Expander x:Name="UnreadSection" Foreground="{StaticResource Muted}" Margin="0,3,0,6" Visibility="Collapsed">
+                            <ItemsControl x:Name="UnreadDevices" Margin="0,8,0,0" ItemTemplate="{StaticResource DeviceCard}" />
+                        </Expander>
                         <Expander x:Name="OfflineSection" Foreground="{StaticResource Muted}" Margin="0,3,0,6" Visibility="Collapsed">
                             <ItemsControl x:Name="OfflineDevices" Margin="0,8,0,0" ItemTemplate="{StaticResource DeviceCard}" />
                         </Expander>
@@ -483,10 +494,12 @@
                               HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                         <WrapPanel Margin="0,0,0,8">
-                            <Button Content="Обновить" Click="RefreshDiagnostics" Margin="0,0,7,0" />
+                            <Button x:Name="RefreshList" Content="Обновить" Click="RefreshDiagnostics" Margin="0,0,7,0" />
                             <Button x:Name="SaveDiagnostics" Content="Сохранить диагностику"
                                     Click="SaveDiagnosticsClicked" IsEnabled="False" />
                         </WrapPanel>
+                        <TextBlock Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" Margin="0,0,0,8"
+                                   Text="В отчёте сохраняются модели из каталога, коды устройств и статистика сеанса. Личные имена, адреса и пути скрыты." />
                         <TextBlock x:Name="DiagnosticsEmpty" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
                         <Expander x:Name="UsbDiagnostics" Visibility="Collapsed" Margin="0,0,0,8"
                                   AutomationProperties.Name="Интерфейсы USB HID">
@@ -503,6 +516,8 @@
                                                 <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" />
                                                 <TextBlock Text="{Binding Status}" Foreground="{StaticResource Muted}"
+                                                           FontSize="12" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Session.Summary}" Foreground="{StaticResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </Border>
@@ -524,6 +539,8 @@
                                                 <TextBlock Text="{Binding Transport}" Foreground="{StaticResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0" />
                                                 <TextBlock Text="{Binding Charge}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                                <TextBlock Text="{Binding Summary}" Foreground="{StaticResource Muted}"
+                                                           FontSize="12" TextWrapping="Wrap" />
                                                 <TextBlock Text="Тип устройства не определён" Foreground="{StaticResource Muted}"
                                                            FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"
                                                            Visibility="{Binding Unclassified, Converter={StaticResource VisibleWhenTrue}}" />

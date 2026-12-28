@@ -20,6 +20,8 @@ Prime Watcher saves the last battery reading and its timestamp for recognized de
 
 Select a device card to open its history. Use the refresh button at the top to request new readings. The **⋯** menu lets you pin, configure or hide a device. Hidden and offline cards appear in collapsible groups. Hiding a card leaves monitoring, alerts and the taskbar strip unchanged.
 
+Manual refresh shows a pending state and the request time separately from the last measurement. A device that stops replying keeps its saved charge and the age of that reading. **Without readings** groups recognized wireless peripherals and dedicated receivers with no available charge. Wake the peripheral and select **Retry** to refresh the list. If the receiver has no supported profile, use **Open diagnostics** to inspect it.
+
 Use **Unpin** in the tray menu even when the pinned device is unavailable. For anonymous XInput controllers, pinning and hiding a slot on the strip last only until disconnection or app exit. When multiple controllers cannot be matched to named devices, the app shows the reported XInput slot levels separately.
 
 ## Notifications
@@ -40,7 +42,13 @@ Readings older than ten minutes appear as saved values. A disputed reading canno
 
 **Devices** and **History** estimate remaining runtime from the last seven days of discharge for each battery. For mice, the app uses the median time per percentage point across complete discharge steps. At least three consistent intervals totalling an hour are required. Brief interruptions of up to two minutes are tolerated. Longer pauses at an unchanged level preserve earlier observed time while excluding the interruption. Changes during long gaps cannot establish a discharge rate. Other devices require 30 minutes of recorded discharge and two drops totalling at least three percentage points. The estimate assumes similar future use and excludes charging, stale readings and coarse levels or ranges.
 
-Select **Configure** on a device to set its display name and low-battery threshold. Leave either field blank to use the device name or the global threshold. The **Diagnostics** tab shows the battery data source and a list of USB HID interfaces with VID/PID, HID usage, and receiver read results where available. **Save diagnostics** writes those details to a JSON file in the location you choose and omits raw device paths.
+Select **Configure** on a device to set its display name and low-battery threshold. Leave either field blank to use the device name or the global threshold.
+
+## Diagnostics
+
+The **Diagnostics** tab shows the source, last measurement and counters for the current process. Device requests count monitoring cycles for that device. A repeated cached value with the same observation time does not count as a new success. USB requests count attempted receiver probes, including timeouts and missing replies. A valid HID reply may still be filtered before it reaches the chart. The USB and device counters describe those two stages separately.
+
+**Save diagnostics** exports a local JSON file with the app version, catalog models or generic labels, connection types, session counters, VID/PID, interface numbers, HID usage and probe results. It omits custom and Windows device names, connection identifiers, addresses and paths. The command-line report uses the same format and starts a separate one-scan session.
 
 ## Installation and updates
 
@@ -90,15 +98,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.0.17
+./scripts/package.ps1 -Version 1.0.18
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.0.17/`. Put up to three short bullets in `release-notes/1.0.17.md` for the in-app update summary. Add `release-notes/1.0.17.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.17` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.0.18/`. Put up to three short bullets in `release-notes/1.0.18.md` for the in-app update summary. Add `release-notes/1.0.18.en.md` for the English GitHub release description. Pushing a version tag such as `v1.0.18` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.0.17\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.0.18\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

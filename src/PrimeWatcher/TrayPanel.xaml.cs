@@ -40,6 +40,9 @@ internal partial class TrayPanel : Window
     private bool settingOptions;
     private bool updatesEnabled;
     private bool autoStartRequested;
+    private DateTimeOffset? refreshRequestedAt;
+    private bool refreshing;
+    private bool hasScanned;
 
     public TrayPanel()
     {
@@ -64,6 +67,7 @@ internal partial class TrayPanel : Window
     {
         currentDevices = devices;
         currentUsbInterfaces = usbInterfaces;
+        hasScanned = scanned;
         bool historyChanged = !ReferenceEquals(currentTimeline, timeline)
             || !ReferenceEquals(currentSettings.PerDevice, settings.PerDevice);
         currentSettings = settings;
@@ -72,7 +76,8 @@ internal partial class TrayPanel : Window
         var rows = devices.Where(device => device.ShowInPanel)
             .OrderByDescending(device => device.HasCurrentReading)
             .Select(device => MakeRow(device, settings, timeline, now)).ToArray();
-        SetRows(Devices, rows.Where(row => row.Connected && !row.Hidden));
+        SetRows(Devices, rows.Where(row => row.Connected && !row.Hidden && !row.WithoutReading));
+        SetRows(UnreadDevices, rows.Where(row => row.WithoutReading && !row.Hidden), UnreadSection, "Без показаний");
         SetRows(OfflineDevices, rows.Where(row => !row.Connected && !row.Hidden), OfflineSection, "Отключённые");
         SetRows(HiddenDevices, rows.Where(row => row.Hidden), HiddenSection, "Скрытые");
         if (!settings.NotificationsEnabled)
@@ -81,14 +86,14 @@ internal partial class TrayPanel : Window
             AlertChoices.Children.Clear();
         }
         Empty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Empty.Text = scanned ? "Нет показаний заряда." : "Поиск подключённых устройств…";
+        Empty.Text = refreshing ? "Обновляем…" : scanned ? "Нет показаний заряда." : "Поиск подключённых устройств…";
 
         var diagnostics = devices.Where(device => device.Connected)
             .Select(state => new DiagnosticRow(state.Device.Id, state.Device.Name,
                 DiagnosticSource(state),
-                state.Device.Receiver == ReceiverStatus.ReceiverOnly ? "Приёмник подключён. Разбудите мышь и обновите список."
-                    : state.Checking ? $"{state.Charge} · Перепроверяем заряд"
-                    : state.HasCurrentReading || state.IsLastReading ? state.Charge : "Показания заряда не получены",
+                state.WithoutReading ? RefreshResult(state) : string.Join(" · ", new[] { state.Charge, RefreshResult(state) }
+                    .Where(text => !string.IsNullOrEmpty(text))),
+                state.Session.Summary,
                 state.Device.Kind == DeviceKind.Other, state.Device.Kind != DeviceKind.Other && state.Device.HasStableIdentity))
             .ToArray();
         if (DiagnosticDevices.ItemsSource is not DiagnosticRow[] currentDiagnostics || !currentDiagnostics.SequenceEqual(diagnostics))
@@ -99,7 +104,7 @@ internal partial class TrayPanel : Window
         UsbDiagnostics.Visibility = usbInterfaces.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsEmpty.Visibility = diagnostics.Length == 0 && usbInterfaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsEmpty.Text = scanned ? "Подключённые периферийные устройства не найдены." : "Поиск подключённых устройств…";
-        SaveDiagnostics.IsEnabled = scanned;
+        SaveDiagnostics.IsEnabled = scanned && !refreshing;
 
         var options = devices.Where(state => state.Device.Kind != DeviceKind.Other
                 && (state.Connected && state.Device.CanAppearOnTaskbar || state.KeepLastChargeVisible))
@@ -428,7 +433,31 @@ internal partial class TrayPanel : Window
         DeviceEditor.Visibility = Visibility.Collapsed;
     }
 
-    private void RefreshDiagnostics(object sender, RoutedEventArgs args) => DiagnosticsRefreshRequested?.Invoke();
+    private void RefreshDiagnostics(object sender, RoutedEventArgs args)
+    {
+        if (refreshing || DiagnosticsRefreshRequested is null)
+            return;
+        refreshRequestedAt = DateTimeOffset.UtcNow;
+        refreshing = true;
+        RefreshButton.IsEnabled = RefreshList.IsEnabled = false;
+        RefreshStatus.Text = "Обновляем…";
+        RefreshStatus.Visibility = Visibility.Visible;
+        Render(currentDevices, currentUsbInterfaces, currentSettings, hasScanned, currentTimeline);
+        DiagnosticsRefreshRequested.Invoke();
+    }
+
+    public void FinishRefresh(bool success)
+    {
+        refreshing = false;
+        RefreshButton.IsEnabled = RefreshList.IsEnabled = true;
+        RefreshStatus.Text = $"Ручное обновление · {refreshRequestedAt?.ToLocalTime():HH:mm:ss}";
+        if (!success)
+        {
+            refreshRequestedAt = null;
+            RefreshStatus.Text = "Не удалось обновить показания. Повторите запрос.";
+            Render(currentDevices, currentUsbInterfaces, currentSettings, hasScanned, currentTimeline);
+        }
+    }
 
     private void SaveDiagnosticsClicked(object sender, RoutedEventArgs args)
     {
@@ -444,8 +473,7 @@ internal partial class TrayPanel : Window
 
         try
         {
-            string report = DeviceDiagnostics.Report(
-                currentDevices.Where(device => device.Connected).Select(device => device.Device), currentUsbInterfaces);
+            string report = DeviceDiagnostics.Report(currentDevices, currentUsbInterfaces);
             File.WriteAllText(dialog.FileName, report);
             ShowNotice($"Диагностика сохранена в файл {Path.GetFileName(dialog.FileName)}.");
         }
@@ -593,12 +621,13 @@ internal partial class TrayPanel : Window
         string source = state.Device.Transport;
         if (state.Device.BatterySource is { } name && state.HasCurrentReading)
             source += $" · {name}";
-        if (state.ObservedAt is { } time)
+        if (state.ObservedAt is { } time && state.Session.LastSuccess != time)
             source += $" · Замер {time.ToLocalTime():dd.MM HH:mm:ss}";
         return source;
     }
 
-    private sealed record DiagnosticRow(string Id, string Name, string Transport, string Charge, bool Unclassified, bool CanConfigure);
+    private sealed record DiagnosticRow(string Id, string Name, string Transport, string Charge, string Summary,
+        bool Unclassified, bool CanConfigure);
     private sealed record MonitorOption(string? Name, string Label);
 
     private sealed class DeviceOption((string Id, string Name, string Transport, bool CanOrder) device,

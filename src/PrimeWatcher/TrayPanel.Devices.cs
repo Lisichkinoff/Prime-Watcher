@@ -11,7 +11,7 @@ internal partial class TrayPanel
 {
     private sealed record Row(string Id, string Name, string ShortCharge, string? ExtraCharge, int? Level,
         string Detail, string? Forecast, DeviceKind Kind, bool IsPinned, bool CanConfigure, Brush ChargeBrush,
-        bool Connected, bool Hidden)
+        bool Connected, bool Hidden, bool WithoutReading, bool CanRetry, bool NeedsProfile)
     {
         public Geometry Glyph => TaskbarIndicators.DeviceGlyph(Kind);
         public bool HasForecast => Forecast is not null;
@@ -26,13 +26,45 @@ internal partial class TrayPanel
         public string HistoryTip => CanConfigure ? "Открыть историю заряда" : "История недоступна без постоянного идентификатора";
     }
 
+    private bool NoNewMeasurement(DeviceState state) => !refreshing && state.HasCurrentReading
+        && refreshRequestedAt is { } requested && !(state.Session.LastSuccess >= requested);
+
+    private string RefreshResult(DeviceState state)
+    {
+        if (!state.Connected)
+            return "";
+        if (refreshing)
+            return "Обновляем…";
+        if (state.Filtered || state.Checking)
+            return "Перепроверяем заряд";
+        if (state.HasCurrentReading)
+        {
+            if (!refreshRequestedAt.HasValue)
+                return "";
+            return NoNewMeasurement(state) ? "Нет нового замера" : "Обновлено";
+        }
+        return state.Device.ProbeResult switch
+        {
+            "NoReceiverProtocol" => "Для этой модели нет профиля чтения",
+            "OpenFailed" => "Не удалось открыть интерфейс HID",
+            "ReadError" => "Ошибка чтения HID",
+            "InvalidReport" => "Ответ не содержит корректных данных о заряде",
+            "Timeout" => "Истекло время опроса",
+            "NoResponse" => "Нет ответа",
+            "NoReading" => "Приёмник не передал заряд",
+            _ when state.Device.Receiver == ReceiverStatus.ReceiverOnly || state.IsLastReading => "Нет ответа",
+            _ => "Устройство не передало заряд"
+        };
+    }
+
     private Row MakeRow(DeviceState state, AppSettings settings, IReadOnlyList<BatteryTimelineSeries> timeline, DateTimeOffset now)
     {
         var device = state.Device;
         var reading = state.DisplayReadings.Count == 1 ? state.DisplayReadings[0] : null;
         bool compact = reading is { Percent: not null, Label.Length: 0 };
-        string detail = state.Detail;
-        if (state.IsLastReading && state.ObservedAt is { } time)
+        string result = RefreshResult(state);
+        string detail = state.Connected && result.Length > 0 ? device.Transport : state.Detail;
+        if ((state.IsLastReading || state.Filtered || NoNewMeasurement(state)) && state.ObservedAt is { } time)
         {
             var elapsed = now - time;
             string age = elapsed.TotalMinutes < 1 ? "только что"
@@ -42,11 +74,19 @@ internal partial class TrayPanel
         }
         else if (compact && reading!.Charging != ChargingState.Unknown)
             detail = device.Transport + (state.IsCharging ? " · Заряжается" : " · Заряжено");
+        if (result.Length > 0)
+            detail += (state.IsLastReading || state.WithoutReading ? "\n" : " · ") + result;
+        bool needsProfile = state.Connected && !state.HasCurrentReading && device.ProbeResult == "NoReceiverProtocol";
+        bool retry = state.Connected && !state.HasCurrentReading && !needsProfile && !refreshing;
+        if (retry && !state.Filtered && (device.ProbeResult is "NoResponse" or "NoReading" or "Timeout"
+            || device.ProbeResult is null && device.Receiver == ReceiverStatus.ReceiverOnly))
+            detail += ". Разбудите устройство.";
         bool pinned = string.Equals(device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
         return new Row(device.Id, settings.DeviceName(device), compact ? (state.IsCharging ? "⚡ " : "") + reading!.Text : "",
-            compact ? null : state.Charge, reading?.Minimum, detail + (pinned ? " · В трее" : ""),
+            compact || state.WithoutReading ? null : state.Charge, reading?.Minimum, detail + (pinned ? " · В трее" : ""),
             BatteryForecast.ForDevice(state, timeline, now), device.Kind, pinned, device.HasStableIdentity,
-            ChargeBrush(state, settings), state.Connected, settings.PerDevice.GetValueOrDefault(device.Id)?.Hidden == true);
+            ChargeBrush(state, settings), state.Connected, settings.PerDevice.GetValueOrDefault(device.Id)?.Hidden == true,
+            state.WithoutReading, retry, needsProfile);
     }
 
     private static void SetRows(ItemsControl list, IEnumerable<Row> items, Expander? section = null, string? title = null)

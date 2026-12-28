@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PrimeWatcher;
 
@@ -29,6 +30,9 @@ internal sealed record UsbHidInterface(string Path, string Name, ushort Vendor, 
 internal sealed record UsbInterfaceDiagnostic(string Name, string Vid, string Pid, string? UsagePage, string? Usage,
     string? InterfaceNumber, string? Protocol, string Result)
 {
+    [JsonIgnore] public string Path { get; init; } = "";
+    public string? CatalogModel { get; init; }
+    public SessionCounters Session { get; init; } = new();
     public string Label => $"{Vid}:{Pid}";
     public string Detail => string.Join(" · ", new[] { InterfaceNumber is null ? null : $"MI {InterfaceNumber}",
         UsagePage is null ? null : $"HID {UsagePage}/{Usage ?? "—"}", Protocol }
@@ -51,7 +55,53 @@ internal sealed record UsbInterfaceDiagnostic(string Name, string Vid, string Pi
         string? protocol = probe?.Protocol ?? ReceiverBatteries.ProtocolForInterface(device);
         return new UsbInterfaceDiagnostic(device.Name, $"{device.Vendor:X4}", $"{device.Product:X4}",
             device.UsagePage?.ToString("X4"), device.Usage?.ToString("X4"), device.InterfaceNumber?.ToString("X2"),
-            protocol, probe?.Result ?? (protocol is null ? "NoReceiverProtocol" : "NotProbed"));
+            protocol, probe?.Result ?? (protocol is null ? "NoReceiverProtocol" : "NotProbed"))
+        {
+            Path = device.Path,
+            CatalogModel = ReceiverBatteries.CatalogModel(device)
+        };
+    }
+}
+
+// Device counters track accepted observations. HID counters track the receiver's raw replies,
+// which may still be rejected by the battery filter. Neither is written to battery history.
+internal sealed record SessionCounters(int Requests = 0, int Successes = 0, int Timeouts = 0,
+    int Filtered = 0, DateTimeOffset? LastSuccess = null)
+{
+    public SessionCounters Record(string? result, DateTimeOffset? observation, bool filtered)
+    {
+        if (result is "NoReceiverProtocol" or "NotProbed")
+            return this;
+        bool fresh = observation.HasValue && (LastSuccess is null || observation > LastSuccess);
+        return new(Requests + 1, Successes + (fresh ? 1 : 0),
+            Timeouts + (result is "Timeout" or "NoResponse" ? 1 : 0),
+            Filtered + (filtered ? 1 : 0), fresh ? observation : LastSuccess);
+    }
+
+    [JsonIgnore] public string Summary => Requests == 0 ? "" :
+        $"Опросы за сеанс · успешно {Successes} из {Requests}\nТайм-аутов {Timeouts} · отфильтровано {Filtered}"
+        + (LastSuccess is { } time ? $"\nПоследний успех · {time.ToLocalTime():dd.MM HH:mm:ss}" : "");
+}
+
+internal sealed class UsbSession
+{
+    private readonly Dictionary<string, SessionCounters> counters = new(StringComparer.OrdinalIgnoreCase);
+
+    public UsbInterfaceDiagnostic[] Update(IEnumerable<UsbInterfaceDiagnostic> interfaces,
+        IEnumerable<DeviceState> devices, DateTimeOffset now)
+    {
+        var rejected = devices.Where(d => d.Connected && d.Filtered).Select(d => d.Device.ProbePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return interfaces.Select(usb =>
+        {
+            if (usb.Result is "NotProbed" or "NoReceiverProtocol")
+                return usb with { Session = counters.GetValueOrDefault(usb.Path) ?? new() };
+            var previous = counters.GetValueOrDefault(usb.Path) ?? new();
+            var session = previous.Record(usb.Result, usb.Result == "ReadingReceived" ? now : null,
+                rejected.Contains(usb.Path));
+            counters[usb.Path] = session;
+            return usb with { Session = session };
+        }).ToArray();
     }
 }
 
@@ -65,25 +115,45 @@ internal static class DeviceDiagnostics
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    public static string Report(IEnumerable<DeviceSample> devices, IReadOnlyList<UsbInterfaceDiagnostic> usbInterfaces)
+    public static string Report(IEnumerable<DeviceState> devices, IReadOnlyList<UsbInterfaceDiagnostic> usbInterfaces)
     {
-        var entries = devices.Select(item => (object)new
+        string version = typeof(DeviceDiagnostics).Assembly.GetName().Version!.ToString(3);
+        // Only use catalogue names. The OS name, custom label, connection key and HID path
+        // may contain user names, addresses or serial numbers.
+        var entries = devices.Where(d => d.Connected).Select((state, index) =>
         {
-            item.Name,
-            Type = item.Kind.ToString(),
-            item.Transport,
-            item.Charge,
-            ReceiverOnly = item.Receiver == ReceiverStatus.ReceiverOnly,
-            item.BatterySource,
-            Checking = item.Readings.Any(r => r.Checking),
-            Batteries = BatteryReading.Number(item.Readings).Select(r => new
+            var item = state.Device;
+            var readings = BatteryReading.Number(item.Readings).Select((r, i) => r with
             {
-                r.Label, r.Ordinal, r.ObservedAt, Source = r.Source ?? item.BatterySource, r.Checking
-            })
+                Label = r.Label switch
+                {
+                    "" or "Кейс" or "Левый" or "Правый" or "Основной" => r.Label,
+                    _ => $"Батарея {i + 1}"
+                }
+            }).ToArray();
+            return (object)new
+            {
+                Version = version,
+                Name = item.CatalogModel ?? $"{WindowsDevices.KindName(item.Kind)} {index + 1}",
+                Type = item.Kind.ToString(),
+                item.Transport,
+                Charge = DeviceSample.FormatCharge(readings),
+                ReceiverOnly = item.Receiver == ReceiverStatus.ReceiverOnly,
+                item.BatterySource,
+                item.ProbeResult,
+                state.Checking,
+                state.Filtered,
+                state.Session,
+                Batteries = readings.Select(r => new
+                {
+                    r.Label, r.Ordinal, r.ObservedAt, Source = r.Source ?? item.BatterySource, r.Checking
+                })
+            };
         });
         var usb = usbInterfaces.Select(item => new
         {
-            item.Name,
+            Version = version,
+            Name = item.CatalogModel ?? "USB HID",
             Type = "UsbHidInterface",
             Transport = "USB / HID",
             Charge = item.Status,
@@ -93,7 +163,8 @@ internal static class DeviceDiagnostics
             item.UsagePage,
             item.Usage,
             item.Protocol,
-            item.Result
+            item.Result,
+            item.Session
         });
         return JsonSerializer.Serialize(entries.Concat(usb), JsonOptions);
     }

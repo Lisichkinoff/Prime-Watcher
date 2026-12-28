@@ -20,6 +20,10 @@ internal static partial class Program
         AppLog.LogDirectory = logs.Path;
         var checks = new (string Name, Action Run)[]
         {
+            ("Refresh preserves the last charge and history gap until a new reply", RefreshGap),
+            ("Device and USB session counters separate cached, filtered and missing replies", SessionDiagnostics),
+            ("Export omits private names, paths, identifiers and labels", PrivateDiagnostics),
+            ("Dedicated receivers retain one card after a failed open", ReceiverWithoutReply),
             ("Locked and damaged files preserve history and settings", StorageRecovery),
             ("Stale and disputed values do not produce live warnings", ReadingValidity),
             ("Paired batteries keep independent values and charging flags", BatteryParts),
@@ -50,7 +54,8 @@ internal static partial class Program
             ("History statistics, forecasts and CSV respect gaps and ranges", StatisticsChecks),
             ("Manual order controls indicator layout and capacity", IndicatorOrder),
             ("Taskbar glyph and percentage share a visual centre at common DPI settings", IndicatorAlignment),
-            ("History and reorder controls work in the tray panel", Panel)
+            ("History and reorder controls work in the tray panel", Panel),
+            ("Refresh actions and missing readings work in the tray panel", RefreshPanel)
         };
         int failures = 0;
         foreach (var (name, check) in checks)
@@ -66,6 +71,7 @@ internal static partial class Program
                 failures++;
             }
         }
+        Application.Current?.Shutdown();
         return failures == 0 ? 0 : 1;
     }
 
@@ -483,7 +489,7 @@ internal static partial class Program
         var strip = TaskbarIndicators.GetIndicators(states, new AppSettings()).Single();
         Require(icon.Reading?.IsTenPercentRange == true && strip.Value == "70–79%" && strip.Description.Contains("70–79%"),
             "No fabricated midpoint on compact displays.");
-        using var report = JsonDocument.Parse(DeviceDiagnostics.Report([controller], []));
+        using var report = JsonDocument.Parse(DeviceDiagnostics.Report(states, []));
         Require(report.RootElement[0].GetProperty("Charge").GetString() == "70–79%", "Diagnostics reports a range.");
         var store = new BatteryHistoryStore(Path.Combine(folder.Path, "latest.json"));
         store.Save(states);
@@ -718,7 +724,7 @@ internal static partial class Program
 
     private static void Panel()
     {
-        var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var panel = new TrayPanel();
         panel.SetOptions(new AppSettings());
         string version = typeof(TrayPanel).Assembly.GetName().Version!.ToString(3);
@@ -852,7 +858,7 @@ internal static partial class Program
         Click(Descendants(cards).OfType<Button>().First(b => Equals(b.Tag, "keyboard") && Equals(b.Content, "Скрыть")));
         Require(Control<ItemsControl>("HiddenDevices").Items.Count == 1 && cards.Items.Count == 2
             && settings.PerDevice["keyboard"].Alerts is { Enabled: false }, "Hiding a card preserves its settings.");
-        application.Shutdown();
+        panel.Hide();
 
         T Control<T>(string name) where T : FrameworkElement => (T)panel.FindName(name);
 
