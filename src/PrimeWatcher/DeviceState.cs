@@ -132,11 +132,13 @@ internal sealed record DeviceState(DeviceSample Device, bool Connected,
     public bool IsCharging => HasCurrentReading && PrimaryReading?.Charging == ChargingState.Charging;
     public IReadOnlyList<BatteryReading> DisplayReadings => HasCurrentReading ? Device.Readings : LastReadings;
     public bool IsLastReading => !HasCurrentReading && LastReadings.Count > 0;
-    // Connected can refer to the USB receiver alone. Keep that card for diagnostics
-    // and retries without showing a disconnected peripheral on the Windows taskbar.
-    public bool PeripheralConnected => Connected && Device.Receiver != ReceiverStatus.ReceiverOnly
-        && Device.ProbeResult != "NoReceiverProtocol";
-    public bool CanShowIndicator => PeripheralConnected && Device.Kind != DeviceKind.Other && Device.CanAppearOnTaskbar;
+    // A sleeping mouse may stop answering before the next scan. Keep only the
+    // display value from this receiver connection, never a new battery sample.
+    public bool MouseLevelConfirmed { get; init; }
+    public bool CanShowIndicator => Connected && Device.Kind != DeviceKind.Other && Device.CanAppearOnTaskbar
+        && Device.ProbeResult != "NoReceiverProtocol"
+        && (Device.Receiver != ReceiverStatus.ReceiverOnly || MouseLevelConfirmed && IsLastReading
+            && Device.ProbeResult is "NoResponse" or "NoReading" or "Timeout");
 
     public string Detail => Checking ? $"{Device.Transport} · Перепроверяем заряд" : Connected
         ? IsLastReading && ObservedAt is DateTimeOffset observed
@@ -190,7 +192,8 @@ internal sealed class DeviceHistory
     public IReadOnlyList<DeviceState> Update(IEnumerable<DeviceSample> samples, DateTimeOffset now, bool mouseStill = false)
     {
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in samples)
+        var snapshot = samples as IReadOnlyList<DeviceSample> ?? samples.ToArray();
+        foreach (var raw in snapshot)
         {
             var sample = ResolveName(raw);
             if (!sample.HasStableIdentity)
@@ -229,6 +232,7 @@ internal sealed class DeviceHistory
             states[sample.Id] = new DeviceState(current, true, saved, observed)
             {
                 Filtered = filtered,
+                MouseLevelConfirmed = HasMouseLevel(current, previous, snapshot),
                 Session = session.Record(sample.ProbeResult, accepted, filtered)
             };
         }
@@ -236,7 +240,7 @@ internal sealed class DeviceHistory
         foreach (string id in states.Keys.Where(id => !present.Contains(id)).ToArray())
         {
             if (states[id].Device.HasStableIdentity)
-                states[id] = states[id] with { Connected = false };
+                states[id] = states[id] with { Connected = false, MouseLevelConfirmed = false };
             else
                 states.Remove(id);
         }
@@ -246,5 +250,22 @@ internal sealed class DeviceHistory
 
         return states.Values.OrderByDescending(value => value.Connected)
             .ThenBy(value => value.Device.Kind).ThenBy(value => value.Device.Name).ToArray();
+    }
+
+    private static bool HasMouseLevel(DeviceSample current, DeviceState? previous, IReadOnlyList<DeviceSample> snapshot)
+    {
+        if (current is not { Kind: DeviceKind.Mouse, Wireless: true, HasStableIdentity: true })
+            return false;
+        if (current.Readings.Any(r => r.HasLevel && !r.Checking))
+            return true;
+        if (previous is not { Connected: true, MouseLevelConfirmed: true }
+            || !string.Equals(current.ProbePath, previous.Device.ProbePath, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // A live cable profile takes over from its silent receiver. Keep separate
+        // device IDs and histories; never match on a user's display name.
+        return current.Receiver != ReceiverStatus.ReceiverOnly || current.CatalogModel is not { } model
+            || !snapshot.Any(d => d is { Kind: DeviceKind.Mouse, Wireless: false, HasBatteryReading: true }
+                && d.CatalogModel == model);
     }
 }

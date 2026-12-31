@@ -37,8 +37,9 @@ internal static partial class Program
             ("Ambiguous XInput slots retain independent battery levels", MultipleControllers),
             ("XInput slots do not retain charge", XInputSlots),
             ("G705 LIGHTSPEED discovery, HID++ queries and sleeping mouse", LogitechG705),
-            ("Only a responding idle mouse can keep its last confirmed indicator", IdleMouse),
-            ("Disconnects, silent receivers and restarts clear taskbar and tray indicators", IndicatorConnections),
+            ("An idle mouse keeps its last confirmed indicator across sleep and filtered replies", IdleMouse),
+            ("Mouse sleep preserves the strip and tray only on the same receiver connection", MouseSleep),
+            ("Disconnects, unconfirmed receivers and restarts clear taskbar and tray indicators", IndicatorConnections),
             ("CompX power reports and VXE receiver/cable selection", CompXProfiles),
             ("Galaxy100 uses only SONiX interface 02 and reports percentage only", GalaxyProfile),
             ("Dedicated receivers reject Windows fallback while silent", SilentReceivers),
@@ -180,7 +181,7 @@ internal static partial class Program
             var sample = percent is int value ? mouse with
             {
                 Readings = [new("", value)], Receiver = ReceiverStatus.DeviceResponded, BatterySource = "Logitech HID++"
-            } : mouse;
+            } : mouse with { ProbeResult = "NoReading" };
             var at = now.AddSeconds(seconds);
             var state = history.Update([sample], at, mouseStill: still).Single();
             timeline.Record([state.Device], at);
@@ -194,8 +195,8 @@ internal static partial class Program
             Require(idle.IsLastReading && idle.ObservedAt == now && !idle.IsCharging,
                 "Idle reports cannot replace an accepted percentage.");
             var indicators = TaskbarIndicators.GetIndicators([idle], new());
-            Require(time == 15 ? indicators.Length == 0 : indicators is [{ Value: "79%", Low: false }],
-                "A silent receiver disappears. A responding mouse cannot trigger a false low warning.");
+            Require(indicators is [{ Value: "79%", Low: false, LastReading: true }],
+                "Neither sleep nor a disputed low removes the confirmed reading.");
         }
         Require(timeline.Snapshot.Single().Points is [{ Percent: 79 }, { Percent: null }],
             "The forecast sees a gap instead of false discharge.");

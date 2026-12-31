@@ -6,6 +6,64 @@ using PrimeWatcher;
 
 internal static partial class Program
 {
+    private static void MouseSleep()
+    {
+        using var folder = new ScratchFolder();
+        var now = DateTimeOffset.UtcNow;
+        var history = new DeviceHistory();
+        var timeline = new BatteryTimeline(Path.Combine(folder.Path, "sleep.json"), now);
+        var profile = ReceiverBatteries.ProfileFor(new("hid", "mouse", 0x3554, 0xF503, 0xFF02, 2, 1))!;
+        var awake = profile.Sample("receiver", new("", 12, Charging: ChargingState.Charging)) with
+        {
+            ProbeResult = "ReadingReceived", ProbePath = "hid", BatterySource = "CompX"
+        };
+        var asleep = profile.Sample("receiver") with { ProbeResult = "NoResponse", ProbePath = "hid" };
+        var settings = new AppSettings(PinnedDevice: awake.Id) { TaskbarOnlyWithCharge = true };
+        DeviceState Step(DeviceSample sample, int seconds, bool still)
+        {
+            var at = now.AddSeconds(seconds);
+            var state = history.Update([sample], at, mouseStill: still).Single();
+            timeline.Record([state.Device], at);
+            return state;
+        }
+
+        Require(!Step(asleep, -15, true).CanShowIndicator, "A receiver alone has no known mouse.");
+        var live = Step(awake, 0, false);
+        Require(live.IsCharging && live.CanShowIndicator, "Start with a confirmed live level.");
+        foreach (var seconds in new[] { 8, 15, 30, 615, 3600 })
+        {
+            // A 15-second scan can miss both movement and the start of the 8-second sleep.
+            var silent = seconds == 30 ? asleep with { ProbeResult = "Timeout" } : asleep;
+            var state = Step(silent, seconds, seconds != 15);
+            Require(TaskbarIndicators.GetIndicators([state], settings) is
+                [{ Value: "12%", Selected: true, LastReading: true, Charging: false }]
+                && TrayIcon.Appearance(TrayIcon.Focus([state], awake.Id)).Reading?.Percent == 12,
+                "A sleeping VGN keeps its muted charge on both surfaces.");
+            Require(!state.HasCurrentReading && state.ObservedAt == now && state.Session.Successes == 1
+                && state.Device.Readings.Count == 0 && !state.Device.AllowWindowsBatteryFallback
+                && new BatteryAlerts().Check([state], settings, [], now.AddSeconds(seconds), false) is null,
+                "A display-only value cannot become a measurement, Windows fallback or alert.");
+            Require(!(settings with { TaskbarHiddenDevices = [awake.Id] }).GetTaskbarDevices([state]).Any(),
+                "Sleep never overrides a hidden indicator.");
+        }
+        Require(timeline.Snapshot.Single().Points is [{ Percent: 12 }, { HasLevel: false }],
+            "The chart retains a gap for the entire sleep.");
+        var wake = Step(awake with { Readings = [new("", 11)] }, 3615, false);
+        Require(wake.HasCurrentReading && wake.PrimaryReading?.Percent == 11 && !wake.IsLastReading
+            && wake.Session.Successes == 2, "Wake refreshes the same card with the new level.");
+        var offline = history.Update([], now.AddSeconds(3630)).Single();
+        Require(!offline.CanShowIndicator && TrayIcon.Focus([offline], awake.Id) is null
+            && !Step(asleep, 3645, true).CanShowIndicator, "An unplug or silent replug ends the sleep session.");
+        Step(awake, 3660, false);
+        Require(!Step(asleep with { ProbePath = "replacement" }, 3675, true).CanShowIndicator,
+            "Another HID path cannot inherit the sleeping mouse.");
+        var store = new BatteryHistoryStore(Path.Combine(folder.Path, "saved.json"));
+        store.Save([live]);
+        var afterRestart = new DeviceHistory(store.Load()).Update([asleep], now.AddHours(2)).Single();
+        Require(afterRestart.IsLastReading && !afterRestart.CanShowIndicator,
+            "Disk history alone does not establish a connection.");
+    }
+
     private static void IndicatorConnections()
     {
         using var folder = new ScratchFolder();
@@ -81,7 +139,7 @@ internal static partial class Program
         var wired = cable.Sample("cable", charging);
         var pin = new AppSettings(PinnedDevice: mouse.Id);
         history.Update([mouse], now);
-        var during = history.Update([radio.Sample("dongle"), wired], now.AddSeconds(15));
+        var during = history.Update([radio.Sample("dongle") with { ProbeResult = "NoResponse" }, wired], now.AddSeconds(15));
         Require(wired.Transport == "USB" && !wired.Wireless && mouse.Wireless && mouse.Id != wired.Id
             && TaskbarIndicators.GetIndicators(during, pin) is [{ Value: "49%", Charging: true, Selected: false }],
             "A silent dongle must not duplicate the active cable or transfer identity by name.");
@@ -165,6 +223,14 @@ internal static partial class Program
         panel.Render(live, [], settings, true, []);
         Require(panel.DeviceOptions.Items.Count == 1 && TaskbarIndicators.RenderPreview(preview, live, settings),
             "A connected mouse appears in device selection and preview.");
+        var sleeping = history.Update([mouse with
+        {
+            Readings = [], Receiver = ReceiverStatus.ReceiverOnly, ProbeResult = "NoResponse"
+        }], now.AddSeconds(8));
+        panel.Render(sleeping, [], settings, true, []);
+        Require(panel.DeviceOptions.Items.Count == 1 && TaskbarIndicators.RenderPreview(preview, sleeping, settings)
+            && Descendants(preview).OfType<TextBlock>().Any(label => label.Text == "42%"),
+            "The sleeping mouse keeps its charge in selection and preview.");
         var offline = history.Update([], now.AddSeconds(15));
         panel.Render(offline, [], settings, true, []);
         Require(panel.OfflineDevices.Items.Count == 1 && panel.DeviceOptions.Items.Count == 0

@@ -22,7 +22,9 @@ The transparency slider adjusts the whole taskbar indicator, including the icon,
 
 Use the up and down arrows in **Settings → Selection → Device order** to set the order. The strip gives earlier devices priority when space is limited. **Reset order** restores automatic ordering.
 
-Prime Watcher saves the last battery reading and its timestamp for recognized devices with a stable identifier. The device list shows saved readings after a restart and replaces them when fresh data arrives. When a scan detects a disconnect or only a silent receiver remains, the device leaves the strip. A pinned device also gives way to the app icon in the tray. Its pin and position are restored when it reconnects. A dash indicates that a battery reading is unavailable. Controllers that report a battery level display bars. For devices that report charging status, the panel shows when charging is in progress or complete.
+Prime Watcher saves the last battery reading and its timestamp for recognized devices with a stable identifier. The device list shows saved readings after a restart and replaces them when fresh data arrives. When a scan detects a disconnect, the device leaves the strip. A pinned device also gives way to the app icon in the tray. Its pin and position are restored when it reconnects. A dash indicates that a battery reading is unavailable. Controllers that report a battery level display bars. For devices that report charging status, the panel shows when charging is in progress or complete.
+
+A wireless mouse can go to sleep between scans. Once Prime Watcher has read its charge through a dedicated USB receiver, the strip and pinned tray icon keep the last confirmed value in a muted colour while that receiver stays connected. A new reading restores the live display. Sleep leaves a gap in history and cannot trigger battery alerts. Some receivers give the same response when the mouse is switched off. In that case the saved value can remain until the receiver is unplugged. After a restart or unplug, the receiver needs a fresh reading before the mouse can reappear.
 
 Select a device card to open its history. Use the refresh button at the top to request new readings. The **⋯** menu lets you pin, configure or hide a device. Hidden and offline cards appear in collapsible groups. Hiding a card leaves monitoring, alerts and the taskbar strip unchanged.
 
@@ -116,15 +118,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.1.1
+./scripts/package.ps1 -Version 1.1.2
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.1.1/`. Put up to three short bullets in `release-notes/1.1.1.md` for the in-app update summary. Add `release-notes/1.1.1.en.md` for the English GitHub release description. Pushing a version tag such as `v1.1.1` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.1.2/`. Put up to three short bullets in `release-notes/1.1.2.md` for the in-app update summary. Add `release-notes/1.1.2.en.md` for the English GitHub release description. Pushing a version tag such as `v1.1.2` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.1.1\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.1.2\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

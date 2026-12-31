@@ -12,7 +12,7 @@ internal static class TrayIcon
 {
     public static DeviceState? Focus(IEnumerable<DeviceState> devices, string? pinned)
     {
-        var active = devices.Where(d => d.PeripheralConnected && d.Device.Kind != DeviceKind.Other);
+        var active = devices.Where(d => d.CanShowIndicator);
         return pinned is null
             ? active.FirstOrDefault(d => d.HasCurrentReading) ?? active.FirstOrDefault()
             : active.FirstOrDefault(d => string.Equals(d.Device.Id, pinned, StringComparison.OrdinalIgnoreCase));
@@ -20,7 +20,7 @@ internal static class TrayIcon
 
     public static (string Key, BatteryReading? Reading) Appearance(DeviceState? state)
     {
-        if (state is not { PeripheralConnected: true })
+        if (state is not { CanShowIndicator: true })
             return ("idle", null);
 
         var reading = state.PrimaryReading;

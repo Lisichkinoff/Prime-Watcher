@@ -135,7 +135,7 @@ internal partial class TrayPanel
         var forecast = BatteryForecast.ForDevice(state, timeline, now);
         return new Row(device.Id, settings.DeviceName(device), reading?.HasLevel == true ? reading.Text : "",
             parts, reading?.IsTenPercentRange == true ? null : reading?.Percent,
-            detail + (pinned ? state.PeripheralConnected ? " · В трее" : " · Закреплено" : ""),
+            detail + (pinned ? state.CanShowIndicator ? " · В трее" : " · Закреплено" : ""),
             forecast == BatteryForecast.Learning ? null : forecast, device.Kind, pinned, device.HasStableIdentity,
             ChargeBrush(state, settings), state.Connected, settings.PerDevice.GetValueOrDefault(device.Id)?.Hidden == true,
             state.WithoutReading, retry, needsProfile, settings.IsTaskbarDeviceEnabled(device.Id));
