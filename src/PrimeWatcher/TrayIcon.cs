@@ -1,26 +1,34 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace PrimeWatcher;
 
 internal static class TrayIcon
 {
-    public static (string Key, BatteryReading? Reading, bool Offline) Appearance(DeviceState? state)
+    public static DeviceState? Focus(IEnumerable<DeviceState> devices, string? pinned)
     {
-        if (state is null)
-            return ("idle", null, false);
-        if (!state.Connected && !state.KeepLastChargeVisible)
-            return ("offline", null, true);
+        var active = devices.Where(d => d.PeripheralConnected && d.Device.Kind != DeviceKind.Other);
+        return pinned is null
+            ? active.FirstOrDefault(d => d.HasCurrentReading) ?? active.FirstOrDefault()
+            : active.FirstOrDefault(d => string.Equals(d.Device.Id, pinned, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static (string Key, BatteryReading? Reading) Appearance(DeviceState? state)
+    {
+        if (state is not { PeripheralConnected: true })
+            return ("idle", null);
 
         var reading = state.PrimaryReading;
         string key = reading?.Text ?? "unknown";
-        return (state.IsLastReading ? $"last:{key}" : key, reading, false);
+        return (state.IsLastReading ? $"last:{key}" : key, reading);
     }
 
-    public static Icon Create(BatteryReading? reading, bool offline, bool lastReading, IndicatorColor color)
+    public static Icon Create(BatteryReading? reading, bool lastReading, IndicatorColor color)
     {
         using var bitmap = new Bitmap(32, 32);
         using var graphics = Graphics.FromImage(bitmap);
@@ -28,7 +36,7 @@ internal static class TrayIcon
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         Color tile = Color.FromArgb(0x36, 0x18, 0x4A);
         var swatch = IndicatorSwatch.Resolve(color, light: false).Color;
-        Color battery = offline || lastReading ? Color.FromArgb(0xB6, 0xAF, 0xC7)
+        Color battery = lastReading ? Color.FromArgb(0xB6, 0xAF, 0xC7)
             : color == IndicatorColor.Auto ? Color.FromArgb(0xD1, 0xBF, 0xFF)
             : Color.FromArgb(swatch.R, swatch.G, swatch.B);
         using var background = new SolidBrush(tile);
@@ -52,12 +60,6 @@ internal static class TrayIcon
             format.LineAlignment = StringAlignment.Center;
             format.FormatFlags |= StringFormatFlags.NoWrap;
             graphics.DrawString(compactPercent, font, text, new RectangleF(4, 6, 23, 18), format);
-        }
-        else if (offline)
-        {
-            using var stroke = new Pen(tile, 2.6f);
-            graphics.DrawLine(stroke, 11, 11, 21, 21);
-            graphics.DrawLine(stroke, 21, 11, 11, 21);
         }
         else
         {

@@ -134,7 +134,8 @@ internal partial class TrayPanel
         bool pinned = string.Equals(device.Id, settings.PinnedDevice, StringComparison.OrdinalIgnoreCase);
         var forecast = BatteryForecast.ForDevice(state, timeline, now);
         return new Row(device.Id, settings.DeviceName(device), reading?.HasLevel == true ? reading.Text : "",
-            parts, reading?.IsTenPercentRange == true ? null : reading?.Percent, detail + (pinned ? " · В трее" : ""),
+            parts, reading?.IsTenPercentRange == true ? null : reading?.Percent,
+            detail + (pinned ? state.PeripheralConnected ? " · В трее" : " · Закреплено" : ""),
             forecast == BatteryForecast.Learning ? null : forecast, device.Kind, pinned, device.HasStableIdentity,
             ChargeBrush(state, settings), state.Connected, settings.PerDevice.GetValueOrDefault(device.Id)?.Hidden == true,
             state.WithoutReading, retry, needsProfile, settings.IsTaskbarDeviceEnabled(device.Id));

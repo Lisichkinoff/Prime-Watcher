@@ -24,7 +24,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
     private const string MajorClassProperty = "System.Devices.Aep.Bluetooth.Cod.Major";
     private const string MinorClassProperty = "System.Devices.Aep.Bluetooth.Cod.Minor";
     private const string BusNameProperty = "System.Devices.BusReportedDeviceDesc";
-    private const string InstanceProperty = "System.Devices.DeviceInstanceId";
+    internal const string InstanceProperty = "System.Devices.DeviceInstanceId";
     private const string HidUsagePage = "System.DeviceInterface.Hid.UsagePage";
     private const string HidUsageId = "System.DeviceInterface.Hid.UsageId";
     private static readonly string[] WirelessNames = ["wireless", "bluetooth", "2.4g", "2.4 g", "2,4 г", "usb receiver", "беспровод"];
@@ -178,9 +178,9 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             if (group.Any(item => ReceiverBatteries.IsLogitechReceiverMouse(item.Kind, item.Instance,
                     logitechReceivers.Contains(item.Container))))
                 continue;
+            // A cached Windows property on a silent dongle cannot prove the peripheral is present.
             int receiverIndex = group.Key.Handled ? samples.FindIndex(sample => sample.Id == group.Key.Id
-                && (sample.Receiver == ReceiverStatus.None || sample.Receiver == ReceiverStatus.ReceiverOnly
-                    && sample.Transport != "Logitech LIGHTSPEED")
+                && sample.AllowWindowsBatteryFallback
                 && (sample.Readings.Count == 0 || sample.Readings is [{ Charging: ChargingState.Unknown }])) : -1;
             if (group.Key.Handled && receiverIndex < 0)
                 continue;
@@ -195,8 +195,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 samples[receiverIndex] = receiver with
                 {
                     Readings = merged,
-                    BatterySource = mergedSource,
-                    Receiver = merged.Count == 0 ? receiver.Receiver : ReceiverStatus.None
+                    BatterySource = mergedSource
                 };
                 continue;
             }

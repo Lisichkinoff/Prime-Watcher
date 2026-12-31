@@ -340,24 +340,16 @@ internal sealed class TrayApplication : IDisposable
 
     private void RenderTrayIcon()
     {
-        var supported = devices.Where(device => device.Device.Kind != DeviceKind.Other);
-        DeviceState? focus = settings.PinnedDevice is string id
-            ? supported.FirstOrDefault(device => string.Equals(device.Device.Id, id, StringComparison.OrdinalIgnoreCase))
-            : supported.FirstOrDefault(device => device.HasCurrentReading)
-                ?? supported.FirstOrDefault(device => device.KeepLastChargeVisible)
-                ?? supported.FirstOrDefault(device => device.Connected);
+        var focus = TrayIcon.Focus(devices, settings.PinnedDevice);
         var appearance = TrayIcon.Appearance(focus);
-        if (focus is null && settings.PinnedDevice is not null && scanned)
-            appearance = ("offline", null, true);
-        bool showAppIcon = settings.PinnedDevice is null
-            || appearance is { Reading: null, Offline: false };
+        bool showAppIcon = settings.PinnedDevice is null || appearance.Reading is null;
         var color = focus is null ? IndicatorColor.Auto : settings.Indicators.ColorFor(appearance.Reading,
             focus.IsCharging, focus.IsLastReading, settings.LowChargeFor(focus.Device));
         string nextIconKey = showAppIcon ? "app" : $"{appearance.Key}:{color}";
         if (nextIconKey != iconKey)
         {
             var next = showAppIcon ? LoadAppIcon()
-                : TrayIcon.Create(appearance.Reading, appearance.Offline, focus?.IsLastReading == true, color);
+                : TrayIcon.Create(appearance.Reading, focus?.IsLastReading == true, color);
             try { tray.Icon = next; }
             catch
             {
@@ -369,9 +361,7 @@ internal sealed class TrayApplication : IDisposable
             iconKey = nextIconKey;
         }
 
-        string tooltip = focus is not null
-            ? $"{settings.DeviceName(focus.Device)} · {(focus.Connected || focus.IsLastReading ? focus.Charge : "Отключено")}"
-            : appearance.Offline ? "Prime Watcher · Устройство отключено" : "Prime Watcher";
+        string tooltip = focus is not null ? $"{settings.DeviceName(focus.Device)} · {focus.Charge}" : "Prime Watcher";
         tray.Text = tooltip.Length <= 127 ? tooltip : tooltip[..126] + "…";
     }
 

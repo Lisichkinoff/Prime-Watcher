@@ -116,8 +116,7 @@ internal partial class TrayPanel : Window
         DiagnosticsEmpty.Text = scanned ? "Подключённые периферийные устройства не найдены." : "Поиск подключённых устройств…";
         SaveDiagnostics.IsEnabled = scanned && !refreshing;
 
-        var options = devices.Where(state => state.Device.Kind != DeviceKind.Other
-                && (state.Connected && state.Device.CanAppearOnTaskbar || state.KeepLastChargeVisible))
+        var options = devices.Where(state => state.CanShowIndicator)
             .OrderBy(state => settings.TaskbarOrderIndex(state.Device.Id))
             .ThenBy(state => state.Device.Kind).ThenBy(state => state.IsLastReading)
             .Select(state => (state.Device.Id, Name: settings.DeviceName(state.Device), state.Device.Transport,

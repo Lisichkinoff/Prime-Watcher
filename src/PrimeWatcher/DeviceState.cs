@@ -88,6 +88,7 @@ internal sealed record DeviceSample(string Id, string Name, DeviceKind Kind, str
     public string? LogitechSlot { get; init; }
     public string? CatalogModel { get; init; }
     [JsonIgnore] public string? ProbePath { get; init; }
+    [JsonIgnore] public bool AllowWindowsBatteryFallback { get; init; }
     public string? ProbeResult { get; init; }
     public bool MissingName { get; init; }
     public string Charge => FormatCharge(Readings);
@@ -131,8 +132,11 @@ internal sealed record DeviceState(DeviceSample Device, bool Connected,
     public bool IsCharging => HasCurrentReading && PrimaryReading?.Charging == ChargingState.Charging;
     public IReadOnlyList<BatteryReading> DisplayReadings => HasCurrentReading ? Device.Readings : LastReadings;
     public bool IsLastReading => !HasCurrentReading && LastReadings.Count > 0;
-    public bool KeepLastChargeVisible => Device.Wireless && Device.Kind is (DeviceKind.Mouse or DeviceKind.Keyboard)
-        && LastReadings.Count > 0;
+    // Connected can refer to the USB receiver alone. Keep that card for diagnostics
+    // and retries without showing a disconnected peripheral on the Windows taskbar.
+    public bool PeripheralConnected => Connected && Device.Receiver != ReceiverStatus.ReceiverOnly
+        && Device.ProbeResult != "NoReceiverProtocol";
+    public bool CanShowIndicator => PeripheralConnected && Device.Kind != DeviceKind.Other && Device.CanAppearOnTaskbar;
 
     public string Detail => Checking ? $"{Device.Transport} · Перепроверяем заряд" : Connected
         ? IsLastReading && ObservedAt is DateTimeOffset observed

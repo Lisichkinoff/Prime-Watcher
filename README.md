@@ -22,7 +22,7 @@ The transparency slider adjusts the whole taskbar indicator, including the icon,
 
 Use the up and down arrows in **Settings → Selection → Device order** to set the order. The strip gives earlier devices priority when space is limited. **Reset order** restores automatic ordering.
 
-Prime Watcher saves the last battery reading and its timestamp for recognized devices with a stable identifier. The device list shows saved readings after a restart and replaces them when fresh data arrives. The taskbar can still show the last reading for a sleeping wireless mouse or keyboard in a muted color. A dash indicates that a battery reading is unavailable. Controllers that report a battery level display bars. For devices that report charging status, the panel shows when charging is in progress or complete.
+Prime Watcher saves the last battery reading and its timestamp for recognized devices with a stable identifier. The device list shows saved readings after a restart and replaces them when fresh data arrives. When a scan detects a disconnect or only a silent receiver remains, the device leaves the strip. A pinned device also gives way to the app icon in the tray. Its pin and position are restored when it reconnects. A dash indicates that a battery reading is unavailable. Controllers that report a battery level display bars. For devices that report charging status, the panel shows when charging is in progress or complete.
 
 Select a device card to open its history. Use the refresh button at the top to request new readings. The **⋯** menu lets you pin, configure or hide a device. Hidden and offline cards appear in collapsible groups. Hiding a card leaves monitoring, alerts and the taskbar strip unchanged.
 
@@ -77,7 +77,19 @@ The device list shows headsets, mice, keyboards, and controllers with current or
 | USB mouse | VGN Dragonfly F1 with USB HID ID `3554:F506` reports battery percentage and charging status. |
 | XInput | Four battery levels for compatible wireless controllers. Prime Watcher shows a percentage when it is available separately through Windows or Bluetooth. |
 
-Version 1.0.13 adds these receiver profiles. Results depend on the receiver firmware. The new profiles have been checked with sample reports and still need hardware verification.
+### Experimental profiles
+
+| Model | Connection and USB ID | HID page/usage | Battery data | Prime Watcher verification |
+| --- | --- | --- | --- | --- |
+| [VXE R1 Pro Max](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#pulsar-x2-v2-mini-pulsar-x2-crazylight-mini-atk-vxe-r1-se-vxe-r1-pro-max) | 2.4 GHz receiver `3554:F58A` | `FF02/0002` | Percentage and charging flag | Simulated reports |
+| VXE R1 Pro Max | USB cable `3554:F58C` | `FF02/0002` | Percentage and charging flag | Simulated reports |
+| [EPOMAKER Galaxy100](https://github.com/HeyOkay/HaloBattery/blob/main/docs/protocols.md#sonix-keyboard-dongles) | 2.4 GHz receiver `342D:E489`, interface 02 only | `FF60/0061` | Percentage only | Simulated reports |
+
+Hardware verification on Windows is pending for both models. The receiver and cable keep separate histories when Windows assigns separate device identities. An idle receiver that stops responding drops off the strip while the cable is active. A zero in the Galaxy100 reply means the keyboard is unavailable.
+
+### Other receiver profiles
+
+The following profiles were added in 1.0.13. Results depend on the receiver firmware. They have been checked with sample reports and still need hardware verification.
 
 | Receiver | Supported query |
 | --- | --- |
@@ -104,15 +116,15 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.1.0
+./scripts/package.ps1 -Version 1.1.1
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.1.0/`. Put up to three short bullets in `release-notes/1.1.0.md` for the in-app update summary. Add `release-notes/1.1.0.en.md` for the English GitHub release description. Pushing a version tag such as `v1.1.0` builds and publishes a stable GitHub release through GitHub Actions.
+The installer, update package, and release index go into `artifacts/release-1.1.1/`. Put up to three short bullets in `release-notes/1.1.1.md` for the in-app update summary. Add `release-notes/1.1.1.en.md` for the English GitHub release description. Pushing a version tag such as `v1.1.1` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.1.0\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.1.1\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

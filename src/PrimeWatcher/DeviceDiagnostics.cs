@@ -19,8 +19,12 @@ internal sealed record UsbHidInterface(string Path, string Name, ushort Vendor, 
             || !ushort.TryParse(hardware.AsSpan(17, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort product))
             return null;
 
+        // Only the USB hardware component can identify the interface, never the instance suffix.
+        int end = hardware.IndexOf('\\', 4);
+        if (end < 0)
+            end = hardware.Length;
         int index = hardware.IndexOf("&MI_", StringComparison.OrdinalIgnoreCase);
-        int? number = index >= 0 && hardware.Length >= index + 6
+        int? number = index >= 0 && end >= index + 6 && (end == index + 6 || hardware[index + 6] == '&')
             && byte.TryParse(hardware.AsSpan(index + 4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte value)
             ? value : null;
         return new UsbHidInterface(path, name, vendor, product, page, usage, number);

@@ -37,7 +37,11 @@ internal static partial class Program
             ("Ambiguous XInput slots retain independent battery levels", MultipleControllers),
             ("XInput slots do not retain charge", XInputSlots),
             ("G705 LIGHTSPEED discovery, HID++ queries and sleeping mouse", LogitechG705),
-            ("Idle wireless mouse retains the last confirmed reading until movement", IdleMouse),
+            ("Only a responding idle mouse can keep its last confirmed indicator", IdleMouse),
+            ("Disconnects, silent receivers and restarts clear taskbar and tray indicators", IndicatorConnections),
+            ("CompX power reports and VXE receiver/cable selection", CompXProfiles),
+            ("Galaxy100 uses only SONiX interface 02 and reports percentage only", GalaxyProfile),
+            ("Dedicated receivers reject Windows fallback while silent", SilentReceivers),
             ("HyperX, SONiX and LIGHTSPEED match only known HID reports", ReceiverProfiles),
             ("Runtime forecast ignores gaps, charging and ranges", Forecast),
             ("Mouse runtime uses complete discharge steps and excludes sleep", MouseForecast),
@@ -55,6 +59,7 @@ internal static partial class Program
             ("Manual order controls indicator layout and capacity", IndicatorOrder),
             ("Taskbar glyph and percentage share a visual centre at common DPI settings", IndicatorAlignment),
             ("History and reorder controls work in the tray panel", Panel),
+            ("Disconnected cards retain history but leave the strip selection and preview", OfflinePanel),
             ("Refresh actions and missing readings work in the tray panel", RefreshPanel),
             ("Legacy settings retain appearance, monitor and order across theme changes", ThemeSettings),
             ("Cards preserve order, readable charge states and per-part freshness", DeviceCards),
@@ -186,9 +191,11 @@ internal static partial class Program
         foreach (var time in new[] { 15, 30, 45, 600, 615, 630 })
         {
             var idle = Read(time, time == 15 ? null : 4, true);
-            Require(idle.IsLastReading && idle.ObservedAt == now && !idle.IsCharging
-                && TaskbarIndicators.GetIndicators([idle], new()).Single() is { Value: "79%", Low: false },
-                "Idle reports cannot replace an accepted percentage or trigger a false low warning.");
+            Require(idle.IsLastReading && idle.ObservedAt == now && !idle.IsCharging,
+                "Idle reports cannot replace an accepted percentage.");
+            var indicators = TaskbarIndicators.GetIndicators([idle], new());
+            Require(time == 15 ? indicators.Length == 0 : indicators is [{ Value: "79%", Low: false }],
+                "A silent receiver disappears. A responding mouse cannot trigger a false low warning.");
         }
         Require(timeline.Snapshot.Single().Points is [{ Percent: 79 }, { Percent: null }],
             "The forecast sees a gap instead of false discharge.");

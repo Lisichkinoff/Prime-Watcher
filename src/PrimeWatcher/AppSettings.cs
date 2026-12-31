@@ -67,8 +67,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
 
     public IEnumerable<DeviceState> GetTaskbarDevices(IEnumerable<DeviceState> devices)
     {
-        var candidates = devices.Where(device => (device.Connected && device.Device.CanAppearOnTaskbar
-                || device.KeepLastChargeVisible)
+        var candidates = devices.Where(device => device.CanShowIndicator
             && IsTaskbarKindEnabled(device.Device.Kind) && IsTaskbarDeviceEnabled(device.Device.Id)
             && (!TaskbarOnlyWithCharge || device.DisplayReadings.Count > 0));
         return TaskbarOnePerKind ? candidates.GroupBy(device => device.Device.Kind).Select(group => group
@@ -76,8 +75,7 @@ internal sealed record AppSettings(bool AutoStart = true, bool TrayGuideSeen = f
                 .ThenByDescending(device => string.Equals(device.Device.Id, PinnedDevice, StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(device => device.HasCurrentReading)
                 .ThenByDescending(device => device.IsCharging)
-                .ThenByDescending(device => device.DisplayReadings.Count > 0)
-                .ThenByDescending(device => device.Connected).First())
+                .ThenByDescending(device => device.DisplayReadings.Count > 0).First())
             : candidates;
     }
 
