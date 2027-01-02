@@ -38,7 +38,15 @@ Use **Unpin** in the tray menu even when the pinned device is unavailable. For a
 
 Use **⋯ → Configure** to mute an individual device, select the usual low threshold or warnings at 20%, 10% and 5%, enable a one-hour runtime warning, or choose a charging target of 80%, 90% or 100%. The default is the low threshold and a full-charge alert. Click a Windows battery notification and select the device to open its reminder controls. Low-battery and runtime warnings can be snoozed for one hour in the running app. Muting a device persists across restarts. XInput slots lack stable identities and use the global settings.
 
+## Background monitoring
+
+The panel and taskbar show readings as they arrive. A slow device keeps its previous indicator while its request is pending. Only completed scans can mark a device offline, open a gap in history or trigger a battery alert.
+
+Prime Watcher checks for changes to USB interfaces on Windows device events, resume, manual refresh and a two-minute safety timer. After repeated missed replies from a dedicated mouse receiver, the app increases the interval between retries up to two minutes. Pointer movement prompts an earlier retry. Other receivers keep their regular polling interval.
+
 ## History
+
+Long charts group measurements by screen pixel, preserving peaks, dips, charging transitions and gaps. Zooming and CSV export use the original measurements. The app saves changes in battery level immediately and batches timestamp-only writes to the last-readings file for up to one minute.
 
 **History** shows 24 hours, 7, 30 or 90 days of local measurements. The app retains existing data and collects longer history over time. Each battery has a chart with green charging marks, gaps for missing readings and a dashed projection when a runtime estimate is available. Select a battery or view all parts. Each chart shows the last measurement and either the runtime estimate or a reason it is unavailable. Use the + and − buttons or Ctrl + mouse wheel to zoom. **Latest reading** brings the last point into view. **Reset zoom** or a double-click restores the whole period. Other devices can refresh without resetting the selected battery, zoom or scroll position. CSV export includes all batteries for the selected device and period, with separate lower and upper bounds for approximate readings.
 
@@ -118,15 +126,17 @@ Run these commands on Windows with the .NET 10 SDK and PowerShell 7.
 ```powershell
 dotnet build src/PrimeWatcher/PrimeWatcher.csproj -c Release
 dotnet run --project tests/PrimeWatcher.Checks/PrimeWatcher.Checks.csproj -c Release
-./scripts/package.ps1 -Version 1.1.2
+./scripts/package.ps1 -Version 1.2.0
 ```
 
-The installer, update package, and release index go into `artifacts/release-1.1.2/`. Put up to three short bullets in `release-notes/1.1.2.md` for the in-app update summary. Add `release-notes/1.1.2.en.md` for the English GitHub release description. Pushing a version tag such as `v1.1.2` builds and publishes a stable GitHub release through GitHub Actions.
+For optional [performance measurements](tests/PrimeWatcher.Checks/PERFORMANCE-1.2.0.ru.md), run `dotnet run --project tests/PrimeWatcher.Checks -c Release -- --performance`. This uses simulated sources and temporary history files.
+
+The installer, update package, and release index go into `artifacts/release-1.2.0/`. Put up to three short bullets in `release-notes/1.2.0.md` for the in-app update summary. Add `release-notes/1.2.0.en.md` for the English GitHub release description. Pushing a version tag such as `v1.2.0` builds and publishes a stable GitHub release through GitHub Actions.
 
 Run diagnostics to inspect detected devices and reported battery levels without opening the tray panel.
 
 ```powershell
-Start-Process .\artifacts\publish-1.1.2\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
+Start-Process .\artifacts\publish-1.2.0\PrimeWatcher.exe -ArgumentList '--diagnostics', 'devices.json' -Wait
 ```
 
 Prime Watcher records monitoring errors and unhandled .NET exceptions in `%LOCALAPPDATA%\PrimeWatcherSettings\errors.log`.

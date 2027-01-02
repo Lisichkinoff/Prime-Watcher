@@ -51,6 +51,7 @@ internal sealed record UsbInterfaceDiagnostic(string Name, string Vid, string Pi
         "NoResponse" => "Приёмник не ответил",
         "Timeout" => "Истекло время опроса HID",
         "NotProbed" => "Этот интерфейс не опрашивался",
+        "Deferred" => "Пауза до следующего опроса",
         _ => "Протокол приёмника не определён"
     };
 
@@ -98,7 +99,7 @@ internal sealed class UsbSession
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return interfaces.Select(usb =>
         {
-            if (usb.Result is "NotProbed" or "NoReceiverProtocol")
+            if (usb.Result is "NotProbed" or "NoReceiverProtocol" or "Deferred")
                 return usb with { Session = counters.GetValueOrDefault(usb.Path) ?? new() };
             var previous = counters.GetValueOrDefault(usb.Path) ?? new();
             var session = previous.Record(usb.Result, usb.Result == "ReadingReceived" ? now : null,

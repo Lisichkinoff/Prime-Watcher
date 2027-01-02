@@ -10,7 +10,7 @@ using Windows.Storage.Streams;
 
 namespace PrimeWatcher;
 
-internal sealed class BluetoothBattery(string endpointId, Action onChanged) : IDisposable
+internal sealed class BluetoothBattery(string endpointId, Action onChanged, Action connectionChanged) : IDisposable
 {
     private static readonly Guid BatteryService = BluetoothUuidHelper.FromShortId(0x180F);
     private static readonly Guid BatteryLevelCharacteristic = BluetoothUuidHelper.FromShortId(0x2A19);
@@ -29,12 +29,18 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
             nextDiscovery = DateTimeOffset.MinValue;
         }
 
-        if (parts.Count == 0 && DateTimeOffset.UtcNow >= nextDiscovery)
+        if (parts.Count == 0 && (manual || DateTimeOffset.UtcNow >= nextDiscovery))
         {
             nextDiscovery = DateTimeOffset.UtcNow.AddMinutes(1);
             try
             {
                 await DiscoverAsync(cancellation);
+            }
+            catch (Exception) when (cancellation.IsCancellationRequested)
+            {
+                Dispose();
+                nextDiscovery = DateTimeOffset.MinValue;
+                throw;
             }
             catch (Exception ex) when (!cancellation.IsCancellationRequested)
             {
@@ -93,7 +99,7 @@ internal sealed class BluetoothBattery(string endpointId, Action onChanged) : ID
     private void ConnectionChanged(BluetoothLEDevice sender, object args)
     {
         Interlocked.Exchange(ref reconnected, 1);
-        onChanged();
+        connectionChanged();
     }
 
     private static string Label(GattCharacteristic characteristic, int count, int number)

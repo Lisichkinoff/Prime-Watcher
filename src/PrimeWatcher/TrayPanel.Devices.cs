@@ -76,14 +76,14 @@ internal partial class TrayPanel
             }).ToArray();
     }
 
-    private bool NoNewMeasurement(DeviceState state) => !refreshing && state.HasCurrentReading
+    private bool NoNewMeasurement(DeviceState state) => (!refreshing || manualProgress && !state.Polling) && state.HasCurrentReading
         && refreshRequestedAt is { } requested && !(state.Session.LastSuccess >= requested);
 
     private string RefreshResult(DeviceState state)
     {
         if (!state.Connected)
             return "";
-        if (refreshing)
+        if (state.Polling || refreshing && !manualProgress)
             return "Обновляем…";
         if (state.Filtered || state.Checking)
             return "Перепроверяем заряд";
@@ -127,7 +127,7 @@ internal partial class TrayPanel
         if (result.Length > 0)
             detail += (state.IsLastReading || state.WithoutReading ? "\n" : " · ") + result;
         bool needsProfile = state.Connected && !state.HasCurrentReading && device.ProbeResult == "NoReceiverProtocol";
-        bool retry = state.Connected && !state.HasCurrentReading && !needsProfile && !refreshing;
+        bool retry = state.Connected && !state.Polling && !state.HasCurrentReading && !needsProfile && !refreshing;
         if (retry && !state.Filtered && (device.ProbeResult is "NoResponse" or "NoReading" or "Timeout"
             || device.ProbeResult is null && device.Receiver == ReceiverStatus.ReceiverOnly))
             detail += ". Разбудите устройство.";

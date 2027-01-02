@@ -89,6 +89,7 @@ internal sealed record DeviceSample(string Id, string Name, DeviceKind Kind, str
     public string? CatalogModel { get; init; }
     [JsonIgnore] public string? ProbePath { get; init; }
     [JsonIgnore] public bool AllowWindowsBatteryFallback { get; init; }
+    [JsonIgnore] public bool PollDeferred { get; init; }
     public string? ProbeResult { get; init; }
     public bool MissingName { get; init; }
     public string Charge => FormatCharge(Readings);
@@ -120,6 +121,7 @@ internal sealed record DeviceState(DeviceSample Device, bool Connected,
     public bool HasCurrentReading => Connected && Device.HasBatteryReading;
     public SessionCounters Session { get; init; } = new();
     public bool Filtered { get; init; }
+    public bool Polling { get; init; }
     public bool WithoutReading => Connected && !HasCurrentReading && !IsLastReading;
     public bool ShowInPanel => Device.Kind != DeviceKind.Other && (HasCurrentReading || IsLastReading
         || Connected && (Device.Wireless || Device.CatalogModel is not null || Device.Receiver != ReceiverStatus.None));
@@ -164,6 +166,36 @@ internal sealed class DeviceHistory
         Restore(saved ?? []);
     }
 
+    private DeviceHistory(DeviceHistory original)
+    {
+        states = new(original.states, StringComparer.OrdinalIgnoreCase);
+        connections = new(original.connections, StringComparer.OrdinalIgnoreCase);
+        filter = original.filter.Copy();
+    }
+
+    // Work on a private copy until the inventory generation has been confirmed.
+    // An interrupted poll cannot advance the filter or consume an XInput identity.
+    internal sealed class Scan(DeviceHistory original, bool mouseStill)
+    {
+        internal DeviceHistory History { get; } = new(original);
+        private readonly HashSet<string> present = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<DeviceSample> processed = new(ReferenceEqualityComparer.Instance);
+
+        public IReadOnlyList<DeviceState> Publish(DeviceSample[] batch, DateTimeOffset now)
+        {
+            History.Apply(batch, now, mouseStill, present);
+            processed.UnionWith(batch);
+            return History.Ordered().Select(state => state.Connected && !present.Contains(state.Device.Id)
+                ? state with { Polling = true } : state).ToArray();
+        }
+
+        public IReadOnlyList<DeviceState> Complete(IReadOnlyList<DeviceSample> samples, DateTimeOffset now)
+        {
+            History.Apply(samples, now, mouseStill, present, processed);
+            return History.Finish(present, samples);
+        }
+    }
+
     public void Restore(IEnumerable<DeviceState> saved)
     {
         foreach (var state in saved)
@@ -193,8 +225,17 @@ internal sealed class DeviceHistory
     {
         var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var snapshot = samples as IReadOnlyList<DeviceSample> ?? samples.ToArray();
+        Apply(snapshot, now, mouseStill, present);
+        return Finish(present, snapshot);
+    }
+
+    private void Apply(IReadOnlyList<DeviceSample> snapshot, DateTimeOffset now, bool mouseStill,
+        HashSet<string> present, HashSet<DeviceSample>? processed = null)
+    {
         foreach (var raw in snapshot)
         {
+            if (processed?.Contains(raw) == true)
+                continue;
             var sample = ResolveName(raw);
             if (!sample.HasStableIdentity)
             {
@@ -232,10 +273,22 @@ internal sealed class DeviceHistory
             states[sample.Id] = new DeviceState(current, true, saved, observed)
             {
                 Filtered = filtered,
-                MouseLevelConfirmed = HasMouseLevel(current, previous, snapshot),
-                Session = session.Record(sample.ProbeResult, accepted, filtered)
+                MouseLevelConfirmed = HasMouseLevel(current, previous),
+                Session = sample.PollDeferred ? session : session.Record(sample.ProbeResult, accepted, filtered)
             };
         }
+    }
+
+    private IReadOnlyList<DeviceState> Finish(HashSet<string> present, IReadOnlyList<DeviceSample> snapshot)
+    {
+        // A live cable profile takes over from its silent receiver even if it
+        // completed later. Do not combine their identities or histories.
+        foreach (var sample in snapshot)
+            if (sample is { Receiver: ReceiverStatus.ReceiverOnly, Kind: DeviceKind.Mouse, CatalogModel: { } model }
+                && states.TryGetValue(sample.Id, out var state) && state.MouseLevelConfirmed
+                && snapshot.Any(d => d is { Kind: DeviceKind.Mouse, Wireless: false, HasBatteryReading: true }
+                    && d.CatalogModel == model))
+                states[sample.Id] = state with { MouseLevelConfirmed = false };
 
         foreach (string id in states.Keys.Where(id => !present.Contains(id)).ToArray())
         {
@@ -248,24 +301,20 @@ internal sealed class DeviceHistory
         foreach (var key in connections.Keys.Where(key => !present.Contains(connections[key])).ToArray())
             connections.Remove(key);
 
-        return states.Values.OrderByDescending(value => value.Connected)
-            .ThenBy(value => value.Device.Kind).ThenBy(value => value.Device.Name).ToArray();
+        return Ordered().ToArray();
     }
 
-    private static bool HasMouseLevel(DeviceSample current, DeviceState? previous, IReadOnlyList<DeviceSample> snapshot)
+    private IEnumerable<DeviceState> Ordered() => states.Values.OrderByDescending(value => value.Connected)
+        .ThenBy(value => value.Device.Kind).ThenBy(value => value.Device.Name);
+    internal DeviceState[] Snapshot() => Ordered().ToArray();
+
+    private static bool HasMouseLevel(DeviceSample current, DeviceState? previous)
     {
         if (current is not { Kind: DeviceKind.Mouse, Wireless: true, HasStableIdentity: true })
             return false;
         if (current.Readings.Any(r => r.HasLevel && !r.Checking))
             return true;
-        if (previous is not { Connected: true, MouseLevelConfirmed: true }
-            || !string.Equals(current.ProbePath, previous.Device.ProbePath, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        // A live cable profile takes over from its silent receiver. Keep separate
-        // device IDs and histories; never match on a user's display name.
-        return current.Receiver != ReceiverStatus.ReceiverOnly || current.CatalogModel is not { } model
-            || !snapshot.Any(d => d is { Kind: DeviceKind.Mouse, Wireless: false, HasBatteryReading: true }
-                && d.CatalogModel == model);
+        return previous is { Connected: true, MouseLevelConfirmed: true }
+            && string.Equals(current.ProbePath, previous.Device.ProbePath, StringComparison.OrdinalIgnoreCase);
     }
 }

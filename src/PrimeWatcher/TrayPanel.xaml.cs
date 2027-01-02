@@ -42,6 +42,8 @@ internal partial class TrayPanel : Window
     private bool autoStartRequested;
     private DateTimeOffset? refreshRequestedAt;
     private bool refreshing;
+    private bool manualProgress;
+    internal void SetScanProgress(bool manual) => manualProgress = manual;
     private bool hasScanned;
 
     public TrayPanel()
@@ -114,7 +116,7 @@ internal partial class TrayPanel : Window
         UsbDiagnostics.Visibility = usbInterfaces.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsEmpty.Visibility = diagnostics.Length == 0 && usbInterfaces.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsEmpty.Text = scanned ? "Подключённые периферийные устройства не найдены." : "Поиск подключённых устройств…";
-        SaveDiagnostics.IsEnabled = scanned && !refreshing;
+        SaveDiagnostics.IsEnabled = scanned && !refreshing && !devices.Any(d => d.Polling);
 
         var options = devices.Where(state => state.CanShowIndicator)
             .OrderBy(state => settings.TaskbarOrderIndex(state.Device.Id))
@@ -502,6 +504,7 @@ internal partial class TrayPanel : Window
         if (refreshing || DiagnosticsRefreshRequested is null)
             return;
         refreshRequestedAt = DateTimeOffset.UtcNow;
+        manualProgress = false;
         refreshing = true;
         RefreshButton.IsEnabled = RefreshList.IsEnabled = false;
         RefreshStatus.Text = "Обновляем…";
@@ -512,6 +515,7 @@ internal partial class TrayPanel : Window
 
     public void FinishRefresh(bool success)
     {
+        manualProgress = false;
         refreshing = false;
         RefreshButton.IsEnabled = RefreshList.IsEnabled = true;
         RefreshStatus.Text = $"Ручное обновление · {refreshRequestedAt?.ToLocalTime():HH:mm:ss}";

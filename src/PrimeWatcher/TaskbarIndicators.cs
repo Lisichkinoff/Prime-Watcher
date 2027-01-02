@@ -210,13 +210,18 @@ internal sealed class TaskbarIndicators : Window
 
     public void Render(IReadOnlyList<DeviceState> devices, AppSettings settings)
     {
+        var next = settings.ShowTaskbarIndicators ? GetIndicators(devices, settings) : [];
+        if (enabled == settings.ShowTaskbarIndicators && showOverFullscreen == settings.TaskbarShowOverFullscreen
+            && selectedMonitor == settings.TaskbarMonitor && floatingPosition == settings.TaskbarPosition
+            && options == settings.Indicators && indicators.AsSpan().SequenceEqual(next))
+            return;
         enabled = settings.ShowTaskbarIndicators;
         showOverFullscreen = settings.TaskbarShowOverFullscreen;
         floatingPosition = settings.TaskbarPosition;
         if (selectedMonitor != settings.TaskbarMonitor)
             dockRetry.Reset();
         selectedMonitor = settings.TaskbarMonitor;
-        indicators = GetIndicators(devices, settings);
+        indicators = next;
         options = settings.Indicators;
         itemWidth = ItemWidth(indicators, settings);
 

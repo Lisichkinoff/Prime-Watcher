@@ -14,13 +14,21 @@ using PrimeWatcher;
 internal static partial class Program
 {
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        if (args is ["--performance"])
+            return MeasurePerformance();
         using var logs = new ScratchFolder();
         AppLog.LogDirectory = logs.Path;
         var checks = new (string Name, Action Run)[]
         {
             ("Refresh preserves the last charge and history gap until a new reply", RefreshGap),
+            ("Fast sources publish without disconnecting pending batteries", ProgressivePoll),
+            ("Superseded scans cannot contribute late observations", SupersededScan),
+            ("Manual refresh survives a reconnect and discards late replies", MonitorReconnect),
+            ("Discovery cache, adaptive retries and wake-up bypass", PollCadence),
+            ("Stable timeline snapshots and bounded timestamp-only writes", SnapshotReuse),
+            ("Dense plots preserve extrema, real gaps, ranges and all CSV records", DenseChart),
             ("Device and USB session counters separate cached, filtered and missing replies", SessionDiagnostics),
             ("Export omits private names, paths, identifiers and labels", PrivateDiagnostics),
             ("Dedicated receivers retain one card after a failed open", ReceiverWithoutReply),
@@ -60,6 +68,7 @@ internal static partial class Program
             ("Manual order controls indicator layout and capacity", IndicatorOrder),
             ("Taskbar glyph and percentage share a visual centre at common DPI settings", IndicatorAlignment),
             ("History and reorder controls work in the tray panel", Panel),
+            ("Manual refresh distinguishes completed and pending cards", PartialPanel),
             ("Disconnected cards retain history but leave the strip selection and preview", OfflinePanel),
             ("Refresh actions and missing readings work in the tray panel", RefreshPanel),
             ("Legacy settings retain appearance, monitor and order across theme changes", ThemeSettings),

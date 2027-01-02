@@ -134,7 +134,7 @@ internal sealed class BatteryTimeline
     }
 
     private void RefreshSnapshot() =>
-        Snapshot = tracks.Values.Select(track => track.Series with { Points = track.Points.ToArray() }).ToArray();
+        Snapshot = tracks.Values.Select(track => track.Snapshot()).ToArray();
 
     private void Save(DateTimeOffset now)
     {
@@ -156,6 +156,15 @@ internal sealed class BatteryTimeline
         public List<BatteryTimelinePoint> Points { get; } = [.. series.Points];
 
         public BatteryTimelinePoint? Deferred { get; set; }
+
+        public BatteryTimelineSeries Snapshot()
+        {
+            // Tracks only append and trim the oldest points. A trim can leave the count unchanged.
+            if (Series.Points.Length != Points.Count || !ReferenceEquals(Series.Points[0], Points[0])
+                || !ReferenceEquals(Series.Points[^1], Points[^1]))
+                Series = Series with { Points = Points.ToArray() };
+            return Series;
+        }
 
         public void Disconnect(DateTimeOffset now)
         {

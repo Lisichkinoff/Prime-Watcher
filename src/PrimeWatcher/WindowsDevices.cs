@@ -11,7 +11,7 @@ using Windows.Media.Devices;
 
 namespace PrimeWatcher;
 
-internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
+internal sealed class WindowsDevices(Action requestRefresh, Action? readingChanged = null) : IDeviceSource
 {
     internal const string HidInterfaces = "System.Devices.InterfaceClassGuid:=\"{4D1E55B2-F16F-11CF-88CB-001111000030}\""
         + " AND System.Devices.InterfaceEnabled:=System.StructuredQueryType.Boolean#True";
@@ -61,7 +61,12 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         try
         {
             var watcher = DeviceInformation.CreateWatcher(selector, properties, kind);
-            watcher.Added += (_, _) => requestRefresh();
+            // Initial enumeration is already covered by the first discovery.
+            watcher.Added += (sender, _) =>
+            {
+                if (sender.Status == DeviceWatcherStatus.EnumerationCompleted)
+                    requestRefresh();
+            };
             watcher.Removed += (_, _) => requestRefresh();
             watcher.Updated += (_, _) => requestRefresh();
             watcher.Start();
@@ -73,7 +78,16 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         }
     }
 
-    public async Task<DeviceScan> ScanAsync(CancellationToken cancellation, bool dualSenseCompatibility, bool manual = false)
+    private sealed record Inventory(InterfaceDevice[] Interfaces, InterfaceDevice[] Inputs,
+        DeviceInformation[] Classic, DeviceInformation[] Ble,
+        IGrouping<string, ReceiverBatteries.Endpoint>[] Receivers);
+
+    private readonly DiscoveryCache<Inventory> inventory = new();
+    private readonly ReceiverSchedule schedule = new();
+    internal int DiscoveryCount => inventory.Discoveries;
+    public bool MouseWaiting => schedule.MouseWaiting;
+
+    private async Task<Inventory> DiscoverAsync(CancellationToken cancellation)
     {
         var interfaceTasks = gamepadSelectors.Select(selector => ReadInterfacesAsync(DeviceKind.Gamepad, selector, cancellation))
             .Concat(audioSelectors.Select(selector => ReadInterfacesAsync(null, selector, cancellation)))
@@ -81,19 +95,56 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
         Task<DeviceInformation[]> classicTask = FindWithChargingAsync(classic, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation);
         Task<DeviceInformation[]> bleTask = FindWithChargingAsync(ble, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation);
 
-        var allInterfaces = (await Task.WhenAll(interfaceTasks)).SelectMany(items => items)
-            .Concat(PnpInputs.Read().Select(item => new InterfaceDevice(
-                item.Kind, item.Container, item.Instance, item.Name, item.Percent, Charging: item.Charging))).ToArray();
-        var receiverTask = ReceiverBatteries.ReadAsync(cancellation, allInterfaces
-            .Where(item => item.Usb is not null).Select(item => (item.Container, item.Usb!)));
+        var allInterfaces = (await Task.WhenAll(interfaceTasks)).SelectMany(items => items).ToArray();
+        var receivers = await ReceiverBatteries.DiscoverGroupsAsync(allInterfaces
+            .Where(item => item.Usb is not null).Select(item => (item.Container, item.Usb!)), cancellation);
+        return new(allInterfaces, ReadInputs(), await classicTask, await bleTask, receivers);
+    }
+
+    private static InterfaceDevice[] ReadInputs() => PnpInputs.Read().Select(item => new InterfaceDevice(
+        item.Kind, item.Container, item.Instance, item.Name, item.Percent, Charging: item.Charging)).ToArray();
+
+    // Cached discovery describes endpoints, not battery measurements. Re-read volatile
+    // properties on their original interface rather than re-dating a cached value.
+    private static async Task<InterfaceDevice> RefreshPropertiesAsync(InterfaceDevice item, CancellationToken token)
+    {
+        if (item.Percent is null && item.Charging is null)
+            return item;
+        var info = await ReadPropertiesAsync(item.InterfaceId!, DeviceInformationKind.DeviceInterface, token);
+        return item with { Percent = ReadPercent(info), Charging = ReadCharging(info) };
+    }
+
+    public async Task<DeviceScan> ScanAsync(CancellationToken cancellation, bool dualSenseCompatibility,
+        bool manual = false, bool rediscover = false, Action<DeviceSample[]>? progress = null, bool mouseMoved = false)
+    {
+        bool force = manual || rediscover;
+        int before = inventory.Discoveries;
+        var found = await inventory.GetAsync(DiscoverAsync, DateTimeOffset.UtcNow, force, cancellation);
+        if (force)
+            schedule.Clear();
+        bool cached = before == inventory.Discoveries;
+        var inputs = cached && found.Inputs.Any(d => d.Percent.HasValue || d.Charging.HasValue) ? ReadInputs() : found.Inputs;
+        var refreshed = cached ? await Task.WhenAll(found.Interfaces.Select(item => RefreshPropertiesAsync(item, cancellation)))
+            : found.Interfaces;
+        var allInterfaces = refreshed.Concat(inputs).ToArray();
+        Task<DeviceInformation[]> CurrentEndpoints(DeviceInformation[] known, string selector) =>
+            cached && known.Length > 0 ? FindWithChargingAsync(selector, EndpointProperties, DeviceInformationKind.AssociationEndpoint, cancellation)
+                : Task.FromResult(known);
+        var classicTask = CurrentEndpoints(found.Classic, classic);
+        var leTask = CurrentEndpoints(found.Ble, ble);
+        var classicEndpoints = await classicTask;
+        var leEndpoints = await leTask;
         var knownContainers = allInterfaces.Where(item => item.Kind != DeviceKind.Other && item.Container != Guid.Empty)
             .Select(item => item.Container).ToHashSet();
         var interfaces = allInterfaces.Where(item => item.Kind != DeviceKind.Other || !knownContainers.Contains(item.Container)).ToArray();
-        DeviceInformation[] leEndpoints = await bleTask;
-        DeviceInformation[] classicEndpoints = await classicTask;
-        ReceiverSnapshot receivers = await receiverTask;
-        var samples = receivers.Devices.ToList();
         var xinput = XInput.Read().ToArray();
+        var sources = new List<Task<DeviceSample[]>>();
+        var controllers = new List<Task<DeviceSample[]>>();
+        void Schedule(Task<DeviceSample[]> task, bool alias)
+        {
+            if (alias && xinput.Length > 0) controllers.Add(task);
+            else sources.Add(task);
+        }
         var consumed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var activeBatteries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -104,7 +155,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             .ToDictionary(group => group.Key, group => GroupId(group.First().Info));
         var groups = endpoints.GroupBy(item => containerGroups.GetValueOrDefault(item.Container) ?? GroupId(item.Info),
             StringComparer.OrdinalIgnoreCase);
-        var bluetoothTasks = groups.Select(async group =>
+        foreach (var group in groups)
         {
             var nodes = group.ToArray();
             Guid[] ids = nodes.Select(node => node.Container).Where(id => id != Guid.Empty).Distinct().ToArray();
@@ -125,79 +176,60 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
             {
                 activeBatteries.Add(leNode.Id);
                 if (!batteries.TryGetValue(leNode.Id, out reader))
-                    batteries[leNode.Id] = reader = new BluetoothBattery(leNode.Id, requestRefresh);
+                    batteries[leNode.Id] = reader = new BluetoothBattery(leNode.Id, readingChanged ?? requestRefresh, requestRefresh);
             }
 
-            var readings = reader is null ? [] : await reader.ReadAsync(cancellation, manual);
-            string? source = readings.Count > 0 ? "Bluetooth LE Battery Service" : null;
-            if (readings.Count == 0 || (readings.Count == 1
-                && (readings[0].Charging == ChargingState.Unknown || !readings[0].HasLevel)))
+            async Task<DeviceSample[]> ReadBluetoothAsync()
             {
-                var windows = nodes.Select(node => ReadWindowsBattery(node.Info)).Concat(related.Select(item => item.WindowsBattery));
-                var battery = CombineWindowsReadings(windows);
-                if (ids.Length > 0 && (battery?.Percent is null || battery.Charging == ChargingState.Unknown))
-                    battery = CombineWindowsReadings(windows.Append(ReadWindowsBattery(await GetContainerAsync(ids[0], cancellation))));
-                (readings, source) = AddBatteryFallback(readings, source, battery, "Windows device property");
+                var readings = reader is null ? [] : await reader.ReadAsync(cancellation, force);
+                string? source = readings.Count > 0 ? "Bluetooth LE Battery Service" : null;
+                if (readings.Count == 0 || (readings.Count == 1
+                    && (readings[0].Charging == ChargingState.Unknown || !readings[0].HasLevel)))
+                {
+                    var windows = nodes.Select(node => ReadWindowsBattery(node.Info)).Concat(related.Select(item => item.WindowsBattery));
+                    var battery = CombineWindowsReadings(windows);
+                    if (ids.Length > 0 && (battery?.Percent is null || battery.Charging == ChargingState.Unknown))
+                        battery = CombineWindowsReadings(windows.Append(ReadWindowsBattery(await GetContainerAsync(ids[0], cancellation))));
+                    (readings, source) = AddBatteryFallback(readings, source, battery, "Windows device property");
+                }
+                if (dualSense is not null)
+                    (readings, source) = await CompleteDualSenseAsync(dualSense, readings, source, dualSenseCompatibility, cancellation);
+                string name = dualSense?.Name
+                    ?? nodes.Select(node => node.Info.Name).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))
+                    ?? KindName(kind);
+                return [new DeviceSample(group.Key, name, kind, "Bluetooth", readings, Wireless: true, BatterySource: source)];
             }
-            if (dualSense is not null)
-                (readings, source) = await CompleteDualSenseAsync(dualSense, readings, source, dualSenseCompatibility, cancellation);
-            string name = dualSense?.Name
-                ?? nodes.Select(node => node.Info.Name).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))
-                ?? KindName(kind);
-            return (new DeviceSample(group.Key, name, kind, "Bluetooth", readings, Wireless: true, BatterySource: source),
-                xinputAlias);
-        }).ToArray();
-
-        var bluetoothResults = await Task.WhenAll(bluetoothTasks);
+            Schedule(ReadBluetoothAsync(), xinputAlias);
+        }
         foreach (string id in batteries.Keys.Where(id => !activeBatteries.Contains(id)).ToArray())
         {
             batteries[id].Dispose();
             batteries.Remove(id);
         }
 
-        var matchedControllers = new List<DeviceSample>();
-        foreach (var (sample, isXInput) in bluetoothResults)
-        {
-            if (isXInput && xinput.Length > 0)
-                matchedControllers.Add(sample);
-            else
-                samples.Add(sample);
-        }
-
         var logitechReceivers = allInterfaces.Where(item => item.Container != Guid.Empty
                 && item.Usb is { } usb && ReceiverBatteries.IsLogitechReceiver(usb))
             .Select(item => item.Container).ToHashSet();
-        foreach (var group in interfaces.Where(item => !consumed.Contains(item.Key))
-            .GroupBy(item => (Id: item.Key, Handled: receivers.Handles(item.Container, item.Instance))))
-        {
-            InterfaceDevice chosen = group.OrderByDescending(item => item.DualSense is not null)
+        var remaining = interfaces.Where(item => !consumed.Contains(item.Key))
+            .GroupBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
+            .Where(group => !group.Any(item => ReceiverBatteries.IsLogitechReceiverMouse(item.Kind, item.Instance,
+                logitechReceivers.Contains(item.Container))))
+            .Select(group => group.OrderByDescending(item => item.DualSense is not null)
                 .ThenByDescending(item => item.Percent.HasValue)
-                .ThenByDescending(item => item.Wireless || LooksWireless(item.Name)).First();
-            // A USB receiver remains present even when its mouse is asleep. A failed
-            // HID++ scan must not create another mouse with the receiver's Windows value.
-            if (group.Any(item => ReceiverBatteries.IsLogitechReceiverMouse(item.Kind, item.Instance,
-                    logitechReceivers.Contains(item.Container))))
-                continue;
-            // A cached Windows property on a silent dongle cannot prove the peripheral is present.
-            int receiverIndex = group.Key.Handled ? samples.FindIndex(sample => sample.Id == group.Key.Id
-                && sample.AllowWindowsBatteryFallback
-                && (sample.Readings.Count == 0 || sample.Readings is [{ Charging: ChargingState.Unknown }])) : -1;
-            if (group.Key.Handled && receiverIndex < 0)
-                continue;
+                .ThenByDescending(item => item.Wireless || LooksWireless(item.Name)).ToArray()).ToList();
 
+        // Resolve Windows fallbacks within the owning receiver, before publishing it.
+        // Never use a cached container battery for a silent radio.
+        async Task<DeviceSample[]> ReadInterfaceAsync(InterfaceDevice[] group, DeviceSample? receiver = null)
+        {
+            var chosen = group[0];
             var container = chosen.Container == Guid.Empty ? null : await GetContainerAsync(chosen.Container, cancellation);
             var battery = CombineWindowsReadings(group.Select(item => item.WindowsBattery).Append(ReadWindowsBattery(container)));
-            if (receiverIndex >= 0)
+            if (receiver is not null)
             {
-                var receiver = samples[receiverIndex];
                 var (merged, mergedSource) = AddBatteryFallback(receiver.Readings, receiver.BatterySource,
                     battery, "Windows device property");
-                samples[receiverIndex] = receiver with
-                {
-                    Readings = merged,
-                    BatterySource = mergedSource
-                };
-                continue;
+                return [receiver with { Readings = merged, BatterySource = mergedSource }];
             }
 
             string? name = chosen.DualSense?.Name ?? chosen.Name ?? ReadString(container, BusNameProperty) ?? container?.Name;
@@ -205,7 +237,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 name = KindName(chosen.Kind);
             name = ReceiverBatteries.ExplainGenericDevice(chosen.Instance, chosen.Kind, name);
             if (name.Length == 0)
-                continue;
+                return [];
 
             IReadOnlyList<BatteryReading> readings = battery is null ? [] : [battery];
             string? source = battery is null ? null : "Windows device property";
@@ -224,21 +256,65 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 && allInterfaces.Any(item => item.Container == chosen.Container && item.Usb is not null)
                 && !allInterfaces.Any(item => item.Container == chosen.Container && item.Usb is { } hid
                     && ReceiverBatteries.ProtocolForInterface(hid) is not null);
-            var sample = new DeviceSample(group.Key.Id, name, chosen.Kind, transport, readings, wireless, source)
+            var sample = new DeviceSample(chosen.Key, name, chosen.Kind, transport, readings, wireless, source)
             {
                 CatalogModel = qk75 ? "CIDOO QK75" : chosen.DualSense?.Name,
                 ProbeResult = (qk75 || unsupportedUsb) && readings.Count == 0 ? "NoReceiverProtocol" : null
             };
-            if (chosen.IsXInput && xinput.Length > 0)
-                matchedControllers.Add(sample);
-            else
-                samples.Add(sample);
+            return [sample];
         }
 
-        samples.AddRange(ResolveControllers(matchedControllers, xinput));
+        var receivers = new List<Task<ReceiverBatteries.ProbeResult>>();
+        schedule.Prune(found.Receivers.Select(g => g.First().Path));
+        foreach (var group in found.Receivers)
+        {
+            var endpoint = group.First();
+            var related = remaining.Where(items => endpoint.Container != Guid.Empty
+                && items[0].Container == endpoint.Container
+                && !items[0].Instance.Contains("BTH", StringComparison.OrdinalIgnoreCase)).ToArray();
+            foreach (var items in related)
+                remaining.Remove(items);
 
+            var probe = schedule.ReadAsync(endpoint.Path, mouseMoved,
+                () => ReceiverBatteries.ReadGroupAsync(group, cancellation), cancellation);
+            receivers.Add(probe);
+            async Task<DeviceSample[]> ReadReceiverAsync()
+            {
+                var result = await probe;
+                if (result.Container == Guid.Empty && related.Length > 0)
+                    return (await Task.WhenAll(related.Select(items => ReadInterfaceAsync(items)))).SelectMany(x => x).ToArray();
+                var samples = result.Samples;
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    var sample = samples[i];
+                    if (sample.AllowWindowsBatteryFallback
+                        && (sample.Readings.Count == 0 || sample.Readings is [{ Charging: ChargingState.Unknown }])
+                        && related.FirstOrDefault(items => items[0].Key == sample.Id) is { } matches)
+                        samples[i] = (await ReadInterfaceAsync(matches, sample))[0];
+                }
+                return samples;
+            }
+            sources.Add(ReadReceiverAsync());
+        }
+        foreach (var items in remaining)
+            Schedule(ReadInterfaceAsync(items), items[0].IsXInput);
+        if (xinput.Length > 0)
+        {
+            async Task<DeviceSample[]> ReadControllersAsync()
+            {
+                var named = (await Task.WhenAll(controllers)).SelectMany(x => x).ToArray();
+                return ResolveControllers(named, xinput).ToArray();
+            }
+            sources.Add(ReadControllersAsync());
+        }
+
+        var samples = await ScanPipeline.CollectAsync(sources, progress, cancellation);
+        var probes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
+        foreach (var task in receivers)
+            foreach (var (path, probe) in (await task).Probes)
+                probes.TryAdd(path, probe);
         var usb = allInterfaces.Select(item => item.Usb).OfType<UsbHidInterface>()
-            .Select(item => UsbInterfaceDiagnostic.Create(item, receivers.Probes.GetValueOrDefault(item.Path)))
+            .Select(item => UsbInterfaceDiagnostic.Create(item, probes.GetValueOrDefault(item.Path)))
             .Distinct().OrderBy(item => item.Vid).ThenBy(item => item.Pid)
             .ThenBy(item => item.InterfaceNumber).ThenBy(item => item.UsagePage).ThenBy(item => item.Usage).ToArray();
         return new DeviceScan(samples, usb);
@@ -289,7 +365,7 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
                 : null;
             return new InterfaceDevice(kind ?? AudioKind(info), ContainerId(info), instance ?? info.Id,
                 name, ReadPercent(info), LooksWireless(info.Name),
-                kind == DeviceKind.Gamepad ? DualSenseBattery.FromPath(info.Id) : null, usb, ReadCharging(info));
+                kind == DeviceKind.Gamepad ? DualSenseBattery.FromPath(info.Id) : null, usb, ReadCharging(info), info.Id);
         }).ToArray();
     }
 
@@ -308,18 +384,21 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
 
     private static bool IsRogDeltaII(string name) => name.Contains("ROG Delta II", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<DeviceInformation?> GetContainerAsync(Guid id, CancellationToken cancellation, bool readCharging = true)
+    private static Task<DeviceInformation?> GetContainerAsync(Guid id, CancellationToken cancellation) =>
+        ReadPropertiesAsync(id.ToString("B"), DeviceInformationKind.DeviceContainer, cancellation);
+
+    private static async Task<DeviceInformation?> ReadPropertiesAsync(string id, DeviceInformationKind kind,
+        CancellationToken cancellation, bool readCharging = true)
     {
         try
         {
             string[] properties = readCharging ? [BatteryProperty, BusNameProperty, ChargingProperty] : [BatteryProperty, BusNameProperty];
-            return await DeviceInformation.CreateFromIdAsync(id.ToString("B"), properties,
-                DeviceInformationKind.DeviceContainer).AsTask(cancellation);
+            return await DeviceInformation.CreateFromIdAsync(id, properties, kind).AsTask(cancellation);
         }
         catch (Exception ex) when (!cancellation.IsCancellationRequested)
         {
             Trace.WriteLine(ex);
-            return readCharging ? await GetContainerAsync(id, cancellation, readCharging: false) : null;
+            return readCharging ? await ReadPropertiesAsync(id, kind, cancellation, readCharging: false) : null;
         }
     }
 
@@ -499,7 +578,8 @@ internal sealed class WindowsDevices(Action requestRefresh) : IDisposable
     }
 
     private sealed record InterfaceDevice(DeviceKind Kind, Guid Container, string Instance, string? Name, int? Percent,
-        bool Wireless = false, DualSenseBattery? DualSense = null, UsbHidInterface? Usb = null, bool? Charging = null)
+        bool Wireless = false, DualSenseBattery? DualSense = null, UsbHidInterface? Usb = null, bool? Charging = null,
+        string? InterfaceId = null)
     {
         public string Key => $"windows:{(Container == Guid.Empty ? Instance : Container.ToString())}:{Kind}";
         public bool IsXInput => Kind == DeviceKind.Gamepad && Instance.Contains("IG_", StringComparison.OrdinalIgnoreCase);

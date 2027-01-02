@@ -139,15 +139,22 @@ internal sealed class TrayApplication : IDisposable
             if (!disposed)
                 panel.FinishRefresh(false);
         });
-        monitor.Changed += (snapshot, usb, recorded, manual) => application.Dispatcher.BeginInvoke(() =>
+        monitor.Changed += update => application.Dispatcher.BeginInvoke(() =>
         {
-            if (disposed || application.Dispatcher.HasShutdownStarted)
+            if (disposed || application.Dispatcher.HasShutdownStarted || update.Token.IsCancellationRequested)
                 return;
-            devices = snapshot;
-            usbInterfaces = usb;
-            timeline = recorded;
+            devices = update.Devices;
+            usbInterfaces = update.Usb;
+            timeline = update.Timeline;
+            if (!update.Complete)
+            {
+                panel.SetScanProgress(update.Manual);
+                Render();
+                return;
+            }
+            panel.SetScanProgress(false);
             scanned = true;
-            if (manual)
+            if (update.Manual)
                 panel.FinishRefresh(true);
             if (!settingsLoaded)
                 LoadSettings();
@@ -283,7 +290,11 @@ internal sealed class TrayApplication : IDisposable
         public override Color SeparatorLight => surface;
     }
 
-    private void OpenPanel(PanelView view = PanelView.Devices) => panel.Open(Forms.Cursor.Position, view);
+    private void OpenPanel(PanelView view = PanelView.Devices)
+    {
+        panel.Render(devices, usbInterfaces, settings, scanned, timeline);
+        panel.Open(Forms.Cursor.Position, view);
+    }
 
     private void ChangeSettings(AppSettings next)
     {
@@ -329,7 +340,8 @@ internal sealed class TrayApplication : IDisposable
     private void Render()
     {
         unpin.Enabled = settings.PinnedDevice is not null;
-        panel.Render(devices, usbInterfaces, settings, scanned, timeline);
+        if (panel.IsVisible)
+            panel.Render(devices, usbInterfaces, settings, scanned, timeline);
         taskbar.Render(devices, settings);
         try { RenderTrayIcon(); }
         catch (Exception ex) when (ex is ExternalException or Win32Exception or ArgumentException or InvalidOperationException)

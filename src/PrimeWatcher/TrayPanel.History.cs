@@ -47,9 +47,7 @@ internal partial class TrayPanel
             && DateTimeOffset.UtcNow - historyEnd < BatteryTimeline.SampleInterval)
         {
             var incoming = SeriesFor(selected.Id);
-            if (incoming.Length == renderedSeries.Length && incoming.Zip(renderedSeries).All(pair =>
-                pair.First.Label == pair.Second.Label && pair.First.Ordinal == pair.Second.Ordinal
-                && pair.First.Points.AsSpan().SequenceEqual(pair.Second.Points)))
+            if (incoming.AsSpan().SequenceEqual(renderedSeries))
             {
                 RefreshForecast();
                 return;

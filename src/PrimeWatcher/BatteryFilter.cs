@@ -10,6 +10,14 @@ internal sealed class BatteryFilter
     private sealed record Candidate(int Percent, DateTimeOffset First, DateTimeOffset Last, int Count, string? Source);
     private readonly Dictionary<(string Id, string Label, int Index), Candidate> pending = [];
 
+    public BatteryFilter Copy()
+    {
+        var copy = new BatteryFilter();
+        foreach (var (key, value) in pending)
+            copy.pending.Add(key, value);
+        return copy;
+    }
+
     public DeviceSample Apply(DeviceSample sample, DeviceState? previous, DateTimeOffset now, bool mouseStill)
     {
         if (!sample.HasStableIdentity || previous is null || sample.Readings.Count == 0)

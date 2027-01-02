@@ -10,7 +10,9 @@ internal sealed class BatteryHistoryStore(string path)
     private readonly BatteryFiles<Entry> files = new(path);
     private readonly Dictionary<string, Entry> latest = new(StringComparer.OrdinalIgnoreCase);
     private string? lastSaved;
+    private DateTimeOffset? lastWrite;
     public bool WriteFailed => files.WriteFailed;
+    internal int WriteCount { get; private set; }
 
     public DeviceState[] Load()
     {
@@ -51,9 +53,14 @@ internal sealed class BatteryHistoryStore(string path)
         }
     }
 
-    public void Save(IReadOnlyList<DeviceState> states)
+    public void Save(IReadOnlyList<DeviceState> states, DateTimeOffset? now = null)
     {
         files.Read(Merge);
+        // Persist changes immediately. Limit timestamp-only rewrites of the latest
+        // readings to once per minute without throttling the in-memory timeline.
+        if (now is { } time && lastWrite is { } saved && time >= saved && time - saved < TimeSpan.FromMinutes(1)
+            && files.Ready && !files.NeedsCommit && !files.WriteFailed && states.All(Unchanged))
+            return;
         Merge(states.Where(state => state.Device.HasStableIdentity && state.Device.Kind != DeviceKind.Other
                 && state.ObservedAt.HasValue)
             .Select(state => new Entry(state.Device.Id, state.Device.Name, state.Device.Kind, state.Device.Transport,
@@ -64,7 +71,30 @@ internal sealed class BatteryHistoryStore(string path)
             return;
 
         if (files.Save(entries))
+        {
             lastSaved = json;
+            WriteCount++;
+            lastWrite = now;
+        }
+    }
+
+    private bool Unchanged(DeviceState state)
+    {
+        var sample = state.Device;
+        if (!sample.HasStableIdentity || sample.Kind == DeviceKind.Other || !state.ObservedAt.HasValue)
+            return true;
+        if (!latest.TryGetValue(sample.Id, out var previous) || previous.Name != sample.Name
+            || previous.Transport != sample.Transport || previous.Kind != sample.Kind || previous.Wireless != sample.Wireless
+            || previous.Readings.Length != state.LastReadings.Count)
+            return false;
+        for (int i = 0; i < previous.Readings.Length; ++i)
+        {
+            var old = previous.Readings[i];
+            var reading = state.LastReadings[i];
+            if (old != reading && old != reading with { ObservedAt = old.ObservedAt })
+                return false;
+        }
+        return true;
     }
 
     private sealed record Entry(string Id, string Name, DeviceKind Kind, string Transport, bool Wireless,

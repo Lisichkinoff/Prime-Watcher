@@ -30,6 +30,18 @@ internal static partial class ReceiverBatteries
     public static async Task<ReceiverSnapshot> ReadAsync(CancellationToken cancellation,
         IEnumerable<(Guid Container, UsbHidInterface Usb)> interfaces)
     {
+        var groups = await DiscoverGroupsAsync(interfaces, cancellation);
+        var results = await Task.WhenAll(groups.Select(group => ReadGroupAsync(group, cancellation)));
+        var reportedProbes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, probe) in results.SelectMany(result => result.Probes))
+            reportedProbes.TryAdd(path, probe);
+        return new ReceiverSnapshot(results.SelectMany(result => result.Samples).ToArray(),
+            results.Select(result => result.Container).Where(id => id != Guid.Empty).ToHashSet(), reportedProbes);
+    }
+
+    internal static async Task<IGrouping<string, Endpoint>[]> DiscoverGroupsAsync(
+        IEnumerable<(Guid Container, UsbHidInterface Usb)> interfaces, CancellationToken cancellation)
+    {
         // Reuse the HID inventory already collected for diagnostics. Keep receiver order
         // so the long HID++ collection is always tried before the short one.
         var inventory = interfaces.ToArray();
@@ -53,61 +65,58 @@ internal static partial class ReceiverBatteries
         var groups = endpoints.OrderByDescending(item => item.Receiver is { Vendor: 0x046D, Usage: 2 })
             .GroupBy(item => item.Container == Guid.Empty
                 ? item.Path : item.Container.ToString(), StringComparer.OrdinalIgnoreCase);
-        ProbeResult[] results = await Task.WhenAll(groups.Select(async group =>
+        return groups.ToArray();
+    }
+
+    internal static async Task<ProbeResult> ReadGroupAsync(IGrouping<string, Endpoint> group, CancellationToken cancellation)
+    {
+        var probes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
+        ProbeResult Result(Endpoint endpoint, DeviceSample[] samples)
         {
-            var probes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
-            ProbeResult Result(Endpoint endpoint, DeviceSample[] samples)
+            var probe = probes[endpoint.Path];
+            return new ProbeResult(endpoint.Container, samples.Select(sample => sample with
             {
-                var probe = probes[endpoint.Path];
-                return new ProbeResult(endpoint.Container, samples.Select(sample => sample with
-                {
-                    ProbePath = endpoint.Path,
-                    ProbeResult = probe.Result,
-                    CatalogModel = endpoint.G705 && sample.Kind == DeviceKind.Mouse ? "Logitech G705" : endpoint.Receiver.Model,
-                    BatterySource = sample.HasBatteryReading ? probe.Protocol : null
-                }).ToArray(), probes);
-            }
-            foreach (var item in group)
+                ProbePath = endpoint.Path,
+                ProbeResult = probe.Result,
+                CatalogModel = endpoint.G705 && sample.Kind == DeviceKind.Mouse ? "Logitech G705" : endpoint.Receiver.Model,
+                BatterySource = sample.HasBatteryReading ? probe.Protocol : null
+            }).ToArray(), probes);
+        }
+        foreach (var item in group)
+        {
+            string protocol = item.Receiver.Protocol;
+            try
             {
-                string protocol = item.Receiver.Protocol;
-                try
-                {
-                    DeviceSample[]? samples = await HidPoll.RunAsync(item.Path, token => item.G705
-                        ? ReadLogitechAsync(item.Path, group.Key, token, g705: true)
-                        : item.Receiver.ReadAsync(item.Path, group.Key, token),
-                        TimeSpan.FromSeconds(protocol == "Logitech HID++" ? 6 : 3), cancellation);
-                    probes[item.Path] = new ReceiverProbe(protocol,
-                        samples?.Any(sample => sample.HasBatteryReading) == true ? "ReadingReceived" : "NoReading");
-                    if (item.G705)
-                        samples = WithG705(group.Key, samples);
-                    if (samples is { Length: > 0 })
-                        return Result(item, samples);
-                }
-                catch (Exception ex) when (!cancellation.IsCancellationRequested)
-                {
-                    probes[item.Path] = new ReceiverProbe(protocol, ex switch
-                    {
-                        TimeoutException => "Timeout",
-                        ProbeException failure => failure.Result,
-                        _ => "ReadError"
-                    });
-                    Trace.WriteLine(ex);
-                    if (item.G705)
-                        return Result(item, WithG705(group.Key, null));
-                }
+                DeviceSample[]? samples = await HidPoll.RunAsync(item.Path, token => item.G705
+                    ? ReadLogitechAsync(item.Path, group.Key, token, g705: true)
+                    : item.Receiver.ReadAsync(item.Path, group.Key, token),
+                    TimeSpan.FromSeconds(protocol == "Logitech HID++" ? 6 : 3), cancellation);
+                probes[item.Path] = new ReceiverProbe(protocol,
+                    samples?.Any(sample => sample.HasBatteryReading) == true ? "ReadingReceived" : "NoReading");
+                if (item.G705)
+                    samples = WithG705(group.Key, samples);
+                if (samples is { Length: > 0 })
+                    return Result(item, samples);
             }
-            // A dedicated receiver may remain enumerated after the peripheral stops replying.
-            // Keep its normal key so history survives. Never guess a shared receiver's slots.
-            var dedicated = group.FirstOrDefault(e => e.Receiver.Model is not null);
-            if (dedicated is not null)
-                return Result(dedicated, [dedicated.Receiver.Sample(group.Key)]);
-            return new ProbeResult(Guid.Empty, [], probes);
-        }));
-        var reportedProbes = new Dictionary<string, ReceiverProbe>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (path, probe) in results.SelectMany(result => result.Probes))
-            reportedProbes.TryAdd(path, probe);
-        return new ReceiverSnapshot(results.SelectMany(result => result.Samples).ToArray(),
-            results.Select(result => result.Container).Where(id => id != Guid.Empty).ToHashSet(), reportedProbes);
+            catch (Exception ex) when (!cancellation.IsCancellationRequested)
+            {
+                probes[item.Path] = new ReceiverProbe(protocol, ex switch
+                {
+                    TimeoutException => "Timeout",
+                    ProbeException failure => failure.Result,
+                    _ => "ReadError"
+                });
+                Trace.WriteLine(ex);
+                if (item.G705)
+                    return Result(item, WithG705(group.Key, null));
+            }
+        }
+        // A dedicated receiver may remain enumerated after the peripheral stops replying.
+        // Keep its normal key so history survives. Never guess a shared receiver's slots.
+        var dedicated = group.FirstOrDefault(e => e.Receiver.Model is not null);
+        if (dedicated is not null)
+            return Result(dedicated, [dedicated.Receiver.Sample(group.Key)]);
+        return new ProbeResult(Guid.Empty, [], probes);
     }
 
     private static async Task<Endpoint[]> DiscoverAsync(Receiver receiver, ushort product, CancellationToken cancellation)
@@ -466,6 +475,6 @@ internal static partial class ReceiverBatteries
         _ => ChargingState.Unknown
     };
 
-    private sealed record Endpoint(Receiver Receiver, string Path, Guid Container, bool G705 = false);
-    private sealed record ProbeResult(Guid Container, DeviceSample[] Samples, Dictionary<string, ReceiverProbe> Probes);
+    internal sealed record Endpoint(Receiver Receiver, string Path, Guid Container, bool G705 = false);
+    internal sealed record ProbeResult(Guid Container, DeviceSample[] Samples, Dictionary<string, ReceiverProbe> Probes);
 }

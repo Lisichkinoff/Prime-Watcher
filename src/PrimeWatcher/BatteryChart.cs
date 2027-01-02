@@ -153,7 +153,7 @@ internal sealed class BatteryChart : FrameworkElement
         percentages ? point.Percent : (int?)point.Level;
 
     internal static IEnumerable<(BatteryTimelinePoint Start, BatteryTimelinePoint End)> Segments(
-        IReadOnlyList<BatteryTimelinePoint> points, bool percentages)
+        IReadOnlyList<BatteryTimelinePoint> points, bool percentages, bool gapsMarked = false)
     {
         BatteryTimelinePoint? previous = null;
         foreach (var point in points)
@@ -163,10 +163,51 @@ internal sealed class BatteryChart : FrameworkElement
                 previous = null;
                 continue;
             }
-            if (previous is not null && point.At - previous.At <= BatteryTimeline.MaxGap)
+            if (previous is not null && (gapsMarked || point.At - previous.At <= BatteryTimeline.MaxGap))
                 yield return (previous, point);
             previous = point;
         }
+    }
+
+    // Keep endpoints and extrema in time order within each physical pixel. Mark gaps
+    // before thinning, since neighbouring screen pixels can be hours apart.
+    internal List<BatteryTimelinePoint> PlotPoints(double columns)
+    {
+        var result = new List<BatteryTimelinePoint>();
+        double scale = columns / (viewEnd + Future - viewStart).Ticks;
+        int Column(int index) => (int)((points[index].At - viewStart).Ticks * scale);
+        for (int i = 0; i < points.Count; )
+        {
+            var first = points[i];
+            if (first.At > viewEnd)
+                break;
+            if (first.At < viewStart || !Value(first, percentages).HasValue)
+            {
+                if (first.At >= viewStart && result.Count > 0 && result[^1].HasLevel)
+                    result.Add(new(first.At));
+                i++;
+                continue;
+            }
+            if (result.Count > 0 && result[^1].HasLevel && first.At - result[^1].At > BatteryTimeline.MaxGap)
+                result.Add(new(first.At));
+            int begin = i, min = i, max = i, column = Column(i);
+            i++;
+            while (i < points.Count && points[i].At <= viewEnd && Column(i) == column
+                && points[i].At - points[i - 1].At <= BatteryTimeline.MaxGap
+                && points[i].Charging == first.Charging && points[i].IsTenPercentRange == first.IsTenPercentRange
+                && Value(points[i], percentages) is int value)
+            {
+                if (value < Value(points[min], percentages)) min = i;
+                if (value > Value(points[max], percentages)) max = i;
+                i++;
+            }
+            result.Add(first);
+            if (min > max) (min, max) = (max, min);
+            if (min > begin && min < i - 1) result.Add(points[min]);
+            if (max > min && max < i - 1) result.Add(points[max]);
+            if (i - 1 > begin) result.Add(points[i - 1]);
+        }
+        return result;
     }
 
     protected override void OnRender(DrawingContext drawing)
@@ -222,9 +263,9 @@ internal sealed class BatteryChart : FrameworkElement
             drawing.DrawLine(dashed, Position(points[^1]), new Point(X(endTime),
                 Y((int)Math.Round(current * (1 - Future / duration)))));
         }
-        var visible = points.Where(p => p.At >= viewStart && p.At <= viewEnd).ToArray();
+        var visible = PlotPoints(width * pixelsPerDip);
         var connected = new HashSet<BatteryTimelinePoint>();
-        foreach (var (start, end) in Segments(visible, percentages))
+        foreach (var (start, end) in Segments(visible, percentages, gapsMarked: true))
         {
             if (start.Charging && end.Charging)
             {
